@@ -418,6 +418,7 @@ class Connection:
         self.send(
             ev="place", machine=name, ssh=ssh_name(settings, state, name, job["from"]) if name else "",
             cores=job["cores"], sweeps=sweeps, devices=job["devices"], until=job.get("until"),
+            gently=bool(name and settings.machines[name]["by_request"]),
             addresses=[settings.devices[d]["address"] for d in job["devices"]],
         )  # fmt: skip
 

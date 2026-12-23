@@ -458,3 +458,25 @@ def test_what_a_job_used_on_an_unreachable_machine_is_forgotten(farm: Farm):
     assert not connection.heed({"op": "again"}, "j1", "s")
     back = store.read()["jobs"]["j1"]
     assert back["status"] == "waiting" and "used" not in back and "prep" not in back
+
+
+def test_a_job_on_my_own_computer_lets_my_programs_go_first(farm: Farm):
+    farm.settings(SETTINGS + MINE.format(os.uname().nodename))
+    idle = "$(cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/cpu.idle 2>/dev/null)"
+    look = f"""echo "$(ps -o ni= -p $$ | tr -d ' ') {idle}"; echo '$HOME' "$1"; exit 7"""
+    few = ("--mem", "0", "--cores", "1")
+    r = farm.dibs("run", "--on", "mine", *few, "--", "sh", "-c", look, "sh", "$HOME %n")
+    priority, words = r.stdout.splitlines()
+    assert r.returncode == 7 and words == "$HOME $HOME %n"  # the command arrives as it was
+    assert priority in ("19", "0 1", "19 0")
+    r = farm.dibs("run", "--on", "big", *few, "--", "sh", "-c", look)
+    assert r.stdout.split()[0] == "0"
+    assert farm.dibs("run", "--on", "mine", *few, "--", "no-such-command").returncode == 127
+
+
+def test_a_job_on_my_own_computer_ends_when_it_is_told_to(farm: Farm):
+    farm.settings(SETTINGS + MINE.format(os.uname().nodename))
+    p = farm.start("run", "--on", "mine", "--mem", "0", "--cores", "1", "--", "sh", "-c", f"echo $$ > {farm.tmp}/pid; sleep 60")
+    pid = pid_in(farm.tmp / "pid")
+    p.terminate()
+    assert p.wait(15) == 143 and gone(pid)

@@ -8,6 +8,7 @@ import queue
 import random
 import re
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -143,6 +144,21 @@ def status(look: bool) -> dict:
     return state
 
 
+def gently(command: list[str]) -> list[str]:
+    """The same command, but the programs of the person at this computer always go first.
+
+    Where systemd puts each program in a group of its own, "nice" hardly counts between groups; an idle group does."""
+    if not shutil.which(command[0]):
+        return command  # it fails in the usual way
+    group = ["systemd-run", "--user", "--scope", "--quiet", "--expand-environment=no", "--property=CPUWeight=idle", "--"]
+    try:
+        if subprocess.run([*group, "true"], capture_output=True, stdin=subprocess.DEVNULL, timeout=5).returncode == 0:
+            return [*group, *command]
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return ["nice", "-n", "19", *command]
+
+
 class Run:
     """`dibs run`: wait for a place, run the command, give the place back."""
 
@@ -179,7 +195,8 @@ class Run:
 
     def start(self, env: dict[str, str]) -> None:
         try:
-            self.child = subprocess.Popen(self.command, env={**os.environ, **env})
+            command = gently(self.command) if self.place.get("gently") and not self.place["ssh"] else self.command
+            self.child = subprocess.Popen(command, env={**os.environ, **env})
         except OSError as err:
             say(f"{self.command[0]}: {err.strerror}")
             self.inbox.put(("exit", 127 if isinstance(err, FileNotFoundError) else 126))
