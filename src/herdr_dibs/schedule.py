@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from statistics import median
 
 from .model import DEFAULTS, KINDS
 from .settings import Settings
 
 FRESH = 120.0  # a measurement older than this is not trusted
 LARGE_AFTER = 300.0  # after this wait a job gets a machine kept free for it
+KNOWN = 3  # so many times the same work must have run before its duration counts
 TRIES = 2  # how often a job tries a machine that its script cannot reach
 AGAIN_AFTER = float(os.environ.get("DIBS_AGAIN_AFTER", 45))  # seconds between those; tests shorten it
 STICKY_FOR = 60.0  # how long a build waits for the machine with its earlier build
@@ -154,6 +156,27 @@ def calm(measured: dict | None) -> dict | None:
     return {**measured, "other": 0.0, "mem_free": measured["mem_total"], "card": card and {**card, "busy": 0, "free": card["total"]}}
 
 
+def work(job: dict) -> str:
+    """The same work has the same key; "" without a label."""
+    return f"{job['project']}\t{job['kind']}\t{job['label']}" if job["label"] else ""
+
+
+def slips_by(job: dict, keeper: dict, there: list[dict], times: dict[str, list[float]], settings: Settings, now: float) -> bool:
+    """A job that is surely done before the running ones leave may use a machine that is kept free: it delays nobody."""
+    mine = times.get(work(job), [])
+    if len(mine) < KNOWN or not there:
+        return False
+
+    def left(j: dict) -> float:
+        ran, usual = now - j["started"], times.get(work(j), [])
+        # Longer than usual, or never seen: what has run for long mostly goes on for a while.
+        return max(median(usual) - ran if len(usual) >= KNOWN else 0.0, ran / 4)
+
+    # A job for the whole machine waits for the last one there, any other perhaps only for the first.
+    last = (max if requirements(keeper, settings)["alone"] else min)(map(left, there))
+    return 1.25 * max(mine) <= last
+
+
 def being_measured(measured: dict | None, now: float) -> bool:
     """Just asked, and nothing known: a moment's patience gives every machine a fair chance."""
     return bool(measured) and now - measured["at"] > FRESH and now - measured.get("asked", 0) < 1.2
@@ -168,7 +191,7 @@ def wants_machine(job: dict, settings: Settings) -> bool:
 
 
 def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict], used: dict[str, float],
-             sticky: dict[str, str], off: list[str], now: float) -> Turn:  # fmt: skip
+             sticky: dict[str, str], off: list[str], now: float, times: dict[str, list[float]] | None = None) -> Turn:  # fmt: skip
     turn = Turn()
     jobs = {i: dict(j) for i, j in jobs.items()}
     order = in_order([j for j in jobs.values() if j["status"] == "waiting"], used)
@@ -204,7 +227,8 @@ def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict
             best: tuple[float, str] | None = None
             why = {}
             for name in candidates(job, settings, off):
-                if turn.kept.get(name, job["id"]) != job["id"]:
+                keeper = jobs.get(turn.kept.get(name, job["id"]))
+                if keeper and keeper["id"] != job["id"] and not slips_by(job, keeper, there(name), times or {}, settings, now):
                     why[name] = "kept free for a job that waited longer"
                     continue
                 reason, score = fit(job, name, there(name), measured.get(name), settings, now)

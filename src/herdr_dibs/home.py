@@ -17,9 +17,10 @@ from pathlib import Path
 from . import PROTOCOL, __version__
 from .advice import advise
 from .model import EXIT_FULL, EXIT_USAGE, GRACE, KINDS, DibsError, clock
-from .schedule import AGAIN_AFTER, TRIES, candidates, impossible, requirements, running_part, schedule, wants_machine
+from .schedule import AGAIN_AFTER, TRIES, candidates, impossible, requirements, running_part, schedule, wants_machine, work
 from .settings import Settings, state_dir
 
+KEEP_TIMES = 500  # kinds of work whose duration is remembered
 PROBE_EVERY = 30.0
 SILENT = 60.0  # a client that says nothing this long is gone
 KEEP_EVENTS = 200
@@ -96,6 +97,15 @@ class Store:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return f
 
+    def times(self, state: dict) -> dict[str, list[float]]:
+        """How long the same work took, the last five times."""
+        if "times" not in state:
+            state["times"] = {}
+            for r in self.history(14):
+                if r["what"] in ("ended", "failed") and work(r):
+                    state["times"][work(r)] = [*state["times"].pop(work(r), []), r["secs"]][-5:]
+        return state["times"]
+
     def is_alive(self, session: str) -> bool:
         try:
             with open(self.folder / "alive" / session) as f:
@@ -128,6 +138,11 @@ def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int
             "prep": job.get("prep", 0),
             "used": {"cores": round(used["cpu"] / used["secs"], 2), "mem": used["mem"]} if used else None,
         })  # fmt: skip
+        if what in ("ended", "failed") and work(job):
+            times = store.times(state)
+            times[work(job)] = [*times.pop(work(job), []), round(now - job["started"], 1)][-5:]  # the latest at the end
+            for key in list(times)[:-KEEP_TIMES]:
+                del times[key]
     del state["jobs"][job["id"]]
     if job.get("session"):
         (store.folder / "alive" / job["session"]).unlink(missing_ok=True)
@@ -151,7 +166,7 @@ def reap(store: Store, state: dict, now: float) -> None:
 def give_turns(store: Store, state: dict, settings: Settings, now: float) -> object:
     reap(store, state, now)
     present = {i: j for i, j in state["jobs"].items() if not (j["status"] == "waiting" and "lost" in j)}
-    turn = schedule(settings, present, state["machines"], state["used"], state["sticky"], state["off"], now)
+    turn = schedule(settings, present, state["machines"], state["used"], state["sticky"], state["off"], now, store.times(state))
     for n, (job_id, machine, devices) in enumerate(turn.grants):
         job = state["jobs"][job_id]
         job |= running_part(job, machine, devices, settings, state["machines"].get(machine), now)

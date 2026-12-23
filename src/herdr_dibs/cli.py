@@ -23,7 +23,7 @@ def add_needs(p: argparse.ArgumentParser) -> None:
     p.add_argument("--needs", action="append", default=[], metavar="LABEL", help="a general label a machine or device must have")
     p.add_argument("--on", action="append", default=[], metavar="NAME",
                    help='one of your machines or devices, or "here"; repeat for a choice of machines')
-    p.add_argument("--wait", type=str, metavar="TIME", help="how long to wait for a place, such as 10m")
+    p.add_argument("--wait", type=str, metavar="TIME", help="how long to wait for a place, such as 10m (at least 10 s)")
     p.add_argument("--label", default="", help="a short name for the panel")
     p.add_argument("--project", default=os.environ.get("DIBS_PROJECT", ""), help="whose turn it is; normally the git repository")
 

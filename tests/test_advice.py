@@ -112,3 +112,8 @@ def test_copying_is_told_apart_from_working():
     note_probe(state, {"one": {**seen}}, settings, 1050.0)  # an older client says nothing about jobs
     note_probe(state, {"one": {**seen, "jobs": {job["id"]: [20.0, 0.5]}}}, settings, 1060.0)
     assert job["prep"] == 40 and job["used"] == {"cpu": 20.0, "mem": 0.5, "secs": 20.0}
+
+
+def test_a_line_behind_the_line_is_noticed():
+    rows = [row("a", "one", 200, prep=0, used={"cores": 0.01, "mem": 0}) for _ in range(3)]
+    assert any("3 jobs of p held a place but did almost nothing" in t for t in advise(rows, 30)["suggestions"])

@@ -31,7 +31,8 @@ def job(name: str, kind: str = "node", project: str = "p", since: float = 0, **m
 def turn(jobs: list[dict], s: Settings | None = None, measured: dict | None = None, used: dict | None = None, **more: object):
     s = s or settings()
     measured = measured or {"big": seen(), "small": seen(4, card=None)}
-    return schedule(s, {j["id"]: j for j in jobs}, measured, used or {}, more.get("sticky", {}), more.get("off", []), NOW)
+    rest = (more.get("sticky", {}), more.get("off", []), NOW, more.get("times"))
+    return schedule(s, {j["id"]: j for j in jobs}, measured, used or {}, *rest)
 
 
 def running(j: dict, machine: str, s: Settings | None = None) -> dict:
@@ -157,3 +158,19 @@ def test_a_machine_stays_kept_through_a_busy_moment():
         assert result.kept == {"one": "t"} and not result.grants, moment
     first = turn([busy, {**late, "kept": ""}, small], s, {"one": seen(other=9)})
     assert not first.kept  # a machine that somebody else uses is not taken out of the line for it
+
+
+def test_a_short_job_slips_by_when_it_delays_nobody():
+    s = settings('[machines.one]\nssh = "x"\ncores = 16\n')
+    long = {**running(job("r", label="long"), "one", s), "started": NOW - 100}
+    late = job("t", "time", since=0)
+    short = job("n", since=990, label="short")
+    times = {"p\tnode\tlong": [400, 400, 400], "p\tnode\tshort": [20, 30, 25]}
+    assert turn([long, late, short], s, {"one": seen()}, times=times).grants == [("n", "one", [])]
+    assert not turn([long, late, short], s, {"one": seen()}, times={**times, "p\tnode\tshort": [20, 300, 25]}).grants
+    unknown = {"p\tnode\tshort": [20, 30, 25]}  # the long one ran 100 s so far: 25 more at a guess
+    assert not turn([long, late, short], s, {"one": seen()}, times=unknown).grants
+    assert not turn([long, late, {**short, "label": "new"}], s, {"one": seen()}, times=times).grants
+    nearly, large = {**long, "id": "r2", "started": NOW - 390}, job("b", since=0, asked={"cores": 15})
+    slower = {**times, "p\tnode\tshort": [150] * 3}
+    assert not turn([nearly, long, large, short], s, {"one": seen()}, times=slower).grants  # the large one may fit sooner

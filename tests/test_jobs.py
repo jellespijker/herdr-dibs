@@ -350,3 +350,14 @@ def test_a_project_changes_a_built_in_kind(farm: Farm, tmp_path: Path):
     for kind in ("browser", "shots"):  # "small" has no graphics card, which a browser needs
         r = farm.dibs("run", "--kind", kind, "--", "sh", "-c", "echo $DIBS_MACHINE $DIBS_CORES", cwd=repo)
         assert r.stdout == "big 1\n", r.stderr
+
+
+def test_durations_are_remembered(farm: Farm):
+    for _ in range(2):
+        farm.dibs("run", "--project", "p", "--label", "same", "--", "true")
+    state = json.loads((farm.tmp / "state" / "state.json").read_text())
+    assert len(state["times"]["p\t\tsame"]) == 2
+    del state["times"]
+    (farm.tmp / "state" / "state.json").write_text(json.dumps(state))
+    farm.dibs("run", "--project", "p", "--label", "same", "--", "true")
+    assert len(json.loads((farm.tmp / "state" / "state.json").read_text())["times"]["p\t\tsame"]) == 3

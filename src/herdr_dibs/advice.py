@@ -112,6 +112,9 @@ def slow_starts(rows: list[dict]) -> list[str]:
         never = [r for r in mine if not r.get("used") and r["prep"] >= 20]
         if len(never) >= ENOUGH:
             out.append(f"{len(never)} jobs of {project} were never seen at work: they only copied files, or do not pass on DIBS_JOB")
+        idle = [r for r in mine if r.get("used") and r["used"]["cores"] < 0.1 and r["secs"] >= 60]
+        if len(idle) >= ENOUGH:
+            out.append(f"{len(idle)} jobs of {project} held a place but did almost nothing: do their scripts have a line of their own?")
     return out
 
 
