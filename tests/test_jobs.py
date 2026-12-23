@@ -424,3 +424,17 @@ def test_the_time_waited_counts_only_for_a_while_and_only_from_the_same_folder()
     assert waited_before({"waited": [old]}, job, 1700.0) == 0
     assert waited_before({"waited": [old]}, {**job, "checkout": "here:/b"}, 1500.0) == 0
     assert waited_before({"waited": [{**old, "job": ""}]}, {**job, "label": ""}, 1500.0) == 0
+
+
+def test_a_stopped_job_leaves_the_line_also_when_its_connection_just_broke(farm: Farm):
+    farm.start("run", "--on", "big", "--cores", "all", "--label", "long", "--", "sleep", "60")
+    farm.until(lambda s: names(s, "running") == ["long"])
+    jobs = [farm.start("run", "--on", "big", "--label", f"w{n}", "--", "true") for n in range(4)]
+    farm.until(lambda s: len(s["waiting"]) == 4)
+    for p in jobs:
+        home = subprocess.run(["pgrep", "-P", str(p.pid), "-f", "_home"], capture_output=True, text=True).stdout.split()
+        p.send_signal(signal.SIGTERM)  # it is told to stop before it can see that the connection is gone
+        for pid in home:
+            os.kill(int(pid), signal.SIGKILL)
+    assert [p.wait(20) for p in jobs] == [143] * 4
+    assert farm.status()["waiting"] == []

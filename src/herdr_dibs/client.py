@@ -350,7 +350,7 @@ class Run:
         if self.home:
             self.home.send(op="done", code=code, what=what)
             self.home.close()
-        else:
+        if not self.home or self.home.process.poll() != 0:  # it may not have heard us; say it again over a new connection
             try:
                 ask(op="finish", id=self.job["id"], what=what or ("ended" if code == 0 else "failed"), code=code)
             except (NoHome, DibsError):
