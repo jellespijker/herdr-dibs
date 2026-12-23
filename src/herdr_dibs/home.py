@@ -164,6 +164,7 @@ def describe(job: dict, now: float) -> str:
 class Connection:
     def __init__(self, store: Store):
         self.store, self.buffer, self.closed = store, b"", False
+        self.good: Settings | None = None
         self.heard = time.time()
 
     def send(self, **message: object) -> None:
@@ -182,10 +183,19 @@ class Connection:
         *lines, self.buffer = self.buffer.split(b"\n")
         return [json.loads(line) for line in lines if line.strip()]
 
+    def settings(self) -> Settings:
+        """The settings as they are now. A mistake made in them while jobs run must not end those jobs."""
+        try:
+            self.good = Settings.load()
+        except DibsError:
+            if not self.good:
+                raise
+        return self.good
+
     # One job, from asking to done.
 
     def submit(self, message: dict) -> None:
-        settings = Settings.load()
+        settings = self.settings()
         job = message["job"]
         now = time.time()
         names = job.pop("on")
@@ -247,7 +257,7 @@ class Connection:
         """Until the job is done: give turns, pass on what concerns this job, listen.
 
         `told`: when the place began that the client knows of. A second place, after 75, begins at another time."""
-        stamp, passed, spoken, began, settings = -1, 0.0, 0.0, time.time(), Settings.load()
+        stamp, passed, spoken, began, settings = -1, 0.0, 0.0, time.time(), self.settings()
         while True:
             now = time.time()
             for message in self.receive(0 if stamp == -1 else 0.3):
@@ -322,7 +332,7 @@ class Connection:
         now, op = time.time(), message["op"]
         if op == "ping":
             return False
-        settings = Settings.load()
+        settings = self.settings()
         with self.store.open() as state:
             job = state["jobs"].get(job_id)
             if not job or job["session"] != session:
@@ -407,9 +417,11 @@ def snapshot(state: dict, settings: Settings, turn: object, now: float) -> dict:
             "name": name, "off": name in state["off"], "up": seen.get("up"), "age": now - seen["at"] if seen.get("at") else None,
             "cores": m["cores"] or seen.get("cores"), "keep": m["keep"], "booked": sum(j["cores"] for j in there),
             "other": seen.get("other"), "mem_free": seen.get("mem_free"), "mem_total": seen.get("mem_total"),
-            "disk_free": seen.get("disk_free"), "card": seen.get("card"), "kept": turn.kept.get(name),
+            "disk_free": seen.get("disk_free"),
+            "disk_total": seen.get("disk_total"), "card": seen.get("card"), "kept": turn.kept.get(name),
         })  # fmt: skip
-    failures = [e for e in state["events"] if e["code"] not in (0, None) or e["what"] in ("connection lost", "killed")]
+    # A job that ran and said no (a failing test) is an ordinary answer; 255 is ssh losing its machine.
+    failures = [e | {"trouble": e["what"] != "failed" or e["code"] == 255} for e in state["events"] if e["code"] not in (0, None) or e["what"] in ("connection lost", "killed")]
     line = {i: n for n, i in enumerate(turn.line)}
     return {
         "version": __version__, "now": now, "machines": machines,
@@ -417,7 +429,7 @@ def snapshot(state: dict, settings: Settings, turn: object, now: float) -> dict:
         "running": [public(j) for j in sorted(state["jobs"].values(), key=lambda j: j["started"] or 0) if j["status"] != "waiting"],
         "waiting": [public(j) for j in sorted((j for j in state["jobs"].values() if j["status"] == "waiting"),
                                               key=lambda j: line.get(j["id"], 999))],
-        "failures": failures[-20:][::-1], "new_failures": sum(e["at"] > state["seen"] for e in failures),
+        "failures": failures[-20:][::-1], "new_failures": sum(e["trouble"] and e["at"] > state["seen"] for e in failures),
     }  # fmt: skip
 
 

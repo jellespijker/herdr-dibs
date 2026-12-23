@@ -15,17 +15,25 @@ echo "hostname $(uname -n)"
 echo "cores $(nproc)"
 echo "cpu $a $b"
 awk '/^MemTotal/{print "mem_total", $2} /^MemAvailable/{print "mem_free", $2}' /proc/meminfo
-echo "disk_free $(df -Pk "$HOME" | awk 'NR==2{print $4}')"
+echo "disk_free $(df -Pk "$HOME" | awk 'NR==2{print $4, $2}')"
 if command -v nvidia-smi >/dev/null 2>&1; then
   timeout 5 nvidia-smi --query-gpu=utilization.gpu,memory.free,memory.total --format=csv,noheader,nounits 2>/dev/null |
     head -1 | sed 's/,//g; s/^/card /'
+else
+  for d in /sys/class/drm/card*/device; do
+    [ -r "$d/gpu_busy_percent" ] && [ -r "$d/mem_info_vram_total" ] || continue
+    echo "$(cat "$d/gpu_busy_percent") $(cat "$d/mem_info_vram_total") $(cat "$d/mem_info_vram_used")" |
+      awk '{print "card", $1, ($2-$3)/1048576, $2/1048576}'
+    break
+  done
 fi
 """
 
 # A job is recognised by DIBS_JOB=<id> in the environment of its processes, never by name.
 SWEEP = r"""
 id=$1; n=0
-for sig in TERM KILL; do
+case "$id" in ''|*[!0-9a-f]*) exit 1 ;; esac
+[ "$2" = tidy ] || for sig in TERM KILL; do
   found=$(grep -lzx "DIBS_JOB=$id" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3)
   [ -n "$found" ] || break
   for p in $found; do kill -s "$sig" "$p" 2>/dev/null && n=$((n+1)); done
@@ -34,8 +42,13 @@ for sig in TERM KILL; do
     sleep 0.3; grep -qzx "DIBS_JOB=$id" /proc/[0-9]*/environ 2>/dev/null || break
   done
 done
+rm -rf -- "$HOME/.cache/herdr-dibs/jobs/$id"
+find "$HOME/.cache/herdr-dibs/jobs" -mindepth 1 -maxdepth 1 -type d -mtime +2 2>/dev/null | while read -r old; do
+  grep -qzx "DIBS_JOB=${old##*/}" /proc/[0-9]*/environ 2>/dev/null || rm -rf -- "$old"
+done
 echo "$n"
 """
+JOB_DIR = ".cache/herdr-dibs/jobs"  # in the home folder there; SWEEP removes the job's own folder in it
 
 
 def ssh_command(host: str, *command: str) -> list[str]:
@@ -69,7 +82,8 @@ def parse_probe(text: str | None) -> dict | None:
             "busy": round(cores * (1 - (idle2 - idle) / max(1.0, total2 - total)), 1),
             "mem_total": round(int(rows["mem_total"][0]) / 1048576, 1),
             "mem_free": round(int(rows["mem_free"][0]) / 1048576, 1),
-            "disk_free": round(int(rows["disk_free"][0]) / 1048576, 1), "card": None,
+            "disk_free": round(int(rows["disk_free"][0]) / 1048576, 1),
+            "disk_total": round(int((rows["disk_free"] + ["0"])[1]) / 1048576, 1), "card": None,
         }  # fmt: skip
     except (KeyError, ValueError, IndexError):
         return None
@@ -90,7 +104,12 @@ def probe(hosts: dict[str, str]) -> dict[str, dict | None]:
         return dict(zip(hosts, map(parse_probe, texts), strict=True))
 
 
+def tidy(host: str, job: str) -> None:
+    """Removes the job's folder there, and folders that older jobs left. Ends nothing: a job may start something that stays."""
+    script(host, SWEEP, job, "tidy", timeout=30)
+
+
 def sweep(host: str, job: str) -> int:
-    """Ends every process of this job there; returns how many it signalled."""
-    out = script(host, SWEEP, job, timeout=30)
+    """Ends every process of this job there and removes its folder; returns how many it signalled."""
+    out = script(host, SWEEP, job, "all", timeout=30)
     return int(out) if out and out.strip().isdigit() else 0

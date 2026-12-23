@@ -87,3 +87,14 @@ def test_add_and_doctor(farm: Farm, tmp_path: Path):
 def test_help_names_every_command():
     r = subprocess.run([*DIBS, "--help"], capture_output=True, text=True, timeout=10)
     assert all(word in r.stdout for word in ("run", "hold", "status", "install-app-mod")) and "_home" not in r.stdout
+
+
+def test_the_command_is_a_copy_and_replaces_an_older_one(farm: Farm, tmp_path: Path):
+    home = tmp_path / "home"
+    dest = home / ".local/bin/dibs"
+    env = {"HOME": str(home)}
+    for _ in range(2):
+        assert f"installed {dest}" in farm.dibs("install-skill", env=env).stdout
+    assert not dest.is_symlink() and subprocess.run([dest, "--version"], capture_output=True).returncode == 0
+    farm.dibs("install-skill", "--uninstall", env=env)
+    assert not dest.exists()

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import PROTOCOL
 from .model import EXIT_NO_HOME, EXIT_UNREACHABLE, GRACE, DibsError
-from .remote import PROBE, clean_env, parse_probe, probe, script, ssh_command, sweep
+from .remote import JOB_DIR, PROBE, clean_env, parse_probe, probe, script, ssh_command, sweep, tidy
 from .settings import home_name, remember_devices
 
 HOME_PROGRAM = "~/.local/share/herdr-dibs/dibs.pyz"
@@ -199,7 +199,7 @@ class Run:
         self.start({
             "DIBS_JOB": self.job["id"], "DIBS_MACHINE": place["machine"], "DIBS_HOST": place["ssh"],
             "DIBS_CORES": str(place["cores"]), "DIBS_DEVICE": " ".join(place["devices"]),
-            "DIBS_DEVICE_ADDRESS": " ".join(place["addresses"]),
+            "DIBS_DEVICE_ADDRESS": " ".join(place["addresses"]), "DIBS_DIR": f"{JOB_DIR}/{self.job['id']}",
         })  # fmt: skip
 
     def stop(self) -> None:
@@ -312,7 +312,7 @@ class Run:
             return self.offline("it forgot this job")
         elif ev == "error":
             say(event["text"])
-            return event["code"]
+            return None if self.child else event["code"]  # a running job goes on; reattach follows
         elif ev == "full":
             say(event["text"])
             if self.gave_75:
@@ -321,6 +321,9 @@ class Run:
         return None
 
     def done(self, code: int, what: str) -> int:
+        if self.child and self.place:
+            for host in {"", self.place["ssh"]}:
+                tidy(host, self.job["id"])
         self.dismiss_guard()
         if self.home:
             self.home.send(op="done", code=code, what=what)

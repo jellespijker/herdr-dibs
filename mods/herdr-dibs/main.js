@@ -83,7 +83,7 @@ export default class Dibs extends View {
       .on_click(() => this.open())
       .child(h_flex().gap(5).items_center().children((s?.machines ?? []).map((m) => this.dot(this.color(t, m)))))
       .child(div().flex_1().min_w(0).truncate().child(words))
-      .when(s?.new_failures > 0, (e) => e.child(div().flex_none().font_semibold().child(`${s.new_failures} failed`)));
+      .when(s?.new_failures > 0, (e) => e.child(div().flex_none().font_semibold().child(`${s.new_failures} went wrong`)));
   }
 
   button(t, id, label, action, strong = false) {
@@ -127,6 +127,7 @@ export default class Dibs extends View {
     if (m.other >= 0.5) parts.push(`${m.other} busy with other work`);
     parts.push(`${Math.round(m.mem_free)} GB free`);
     if (m.card) parts.push(`card ${Math.round(m.card.busy)}%, ${m.card.free} GB free`);
+    if (m.disk_total && m.disk_free < m.disk_total / 10) parts.push(`disk nearly full: ${Math.round(m.disk_free)} GB left`);
     if (m.age > 120) parts.push(`measured ${clock(m.age)} ago`);
     return parts.join(" · ");
   }
@@ -150,6 +151,9 @@ export default class Dibs extends View {
       return root.child(bar).child(div().p(16).text_size(13).text_color(s ? t.blocked : t.muted).child(s?.error ?? "Asking the home…"));
     }
     const on = (name) => s.running.filter((j) => j.machine === name);
+    const trouble = s.failures.filter((e) => e.trouble !== false);
+    const own = s.failures.filter((e) => e.trouble === false);
+    const ended = (e, n) => this.ended(t, e, n);
     const using = (name) => s.running.filter((j) => j.devices.includes(name) && !j.machine);
     const body = v_flex().id("body").flex_1().min_h(0).px(16).pb(16).overflow_y_scrollbar()
       .child(v_flex().pt(12).gap(6)
@@ -166,14 +170,18 @@ export default class Dibs extends View {
           this.end(t, j),
         ]))
         .child(div().text_size(11.5).text_color(t.dim).truncate().child(j.why))))
-      .child(this.heading(t, `Went wrong lately: ${s.failures.length || "nothing"}`))
-      .children(s.failures.map((e, n) => h_flex().id(`bad-${n}`).h(22).gap(10).text_size(12)
-        .child(div().flex_none().text_color(t.dim).child(at(e.at)))
-        .child(div().flex_none().child(e.project))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted)
-          .child([e.label, e.kind, e.machine || e.devices.join(", ")].filter(Boolean).join(" · ")))
-        .child(div().flex_none().text_color(t.blocked).child(e.code === null || e.code === undefined ? e.what : `${e.what}, exit ${e.code}`))));
+      .child(this.heading(t, `Went wrong lately: ${trouble.length || "nothing"}`)).children(trouble.map(ended))
+      .when(own.length > 0, (e) => e.child(this.heading(t, `Ended with an error of their own: ${own.length}`)).children(own.map(ended)));
     return root.child(bar).child(body);
+  }
+
+  ended(t, e, n) {
+    return h_flex().id(`bad-${e.id}-${n}`).h(22).gap(10).text_size(12)
+      .child(div().flex_none().text_color(t.dim).child(at(e.at)))
+      .child(div().flex_none().child(e.project))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted)
+        .child([e.label, e.kind, e.machine || e.devices.join(", ")].filter(Boolean).join(" · ")))
+      .child(div().flex_none().text_color(e.trouble === false ? t.muted : t.blocked).child(e.code === null || e.code === undefined ? e.what : `${e.what}, exit ${e.code}`));
   }
 
   render() {

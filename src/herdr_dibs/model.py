@@ -24,6 +24,7 @@ KINDS: dict[str, dict] = {
     "browser": {"cores": 3, "mem": 2.0, "vram": 0.3, "card": True},
     "ai": {"cores": 2, "mem": 2.0, "card": True, "overdue": 7200.0},
     "time": {"cores": "all", "mem": 2.0, "card": True, "alone": True, "wait": 1800.0},
+    "play": {"cores": "all", "mem": 2.0, "card": True, "alone": True, "wait": 1800.0, "needs": ["handheld"]},
 }
 AMOUNTS = tuple(DEFAULTS)
 

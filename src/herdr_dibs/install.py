@@ -29,7 +29,7 @@ ROW = {"id": "dibs-row", "type": "block", "size": {"px": 30}, "content": {"mod":
 
 
 def add_commands(sub: argparse._SubParsersAction) -> None:
-    sub.add_parser("install-skill", help="link the command and teach your agents").add_argument("--uninstall", action="store_true")
+    sub.add_parser("install-skill", help="install the command and teach your agents").add_argument("--uninstall", action="store_true")
     mod = sub.add_parser("install-app-mod", help="put the panel into the Herdr app")
     mod.add_argument("--row", action="store_true", help="also add the small row above the sidebar footer of the shown layout")
     mod.add_argument("--uninstall", action="store_true")
@@ -73,7 +73,7 @@ def install_home(_args: argparse.Namespace) -> int:
     if not host:
         print("This computer is the home: nothing to install.")
         return 0
-    push(host, {PROGRAM: (program(), 0o755)}, then=f"python3 {PROGRAM} --version")
+    push(host, {f"{PROGRAM}.new": (program(), 0o755)}, then=f"python3 {PROGRAM}.new --version && mv {PROGRAM}.new {PROGRAM}")
     print(f"installed {host}:~/{PROGRAM}")
     return 0
 
@@ -89,6 +89,23 @@ def install_on(args: argparse.Namespace) -> int:
     push(args.ssh, files, then=".local/bin/dibs status --no-look >/dev/null")
     print(f"installed dibs and its skill on {args.ssh}, with {host} as its home")
     return 0
+
+
+def copy_command(remove: bool) -> str:
+    """The command is a copy: a change in the checkout must not reach running agents before it is installed."""
+    dest = Path.home() / ".local/bin/dibs"
+    ours = dest.is_file() and (dest.resolve() == ROOT / "bin" / "dibs" or b"herdr_dibs/" in dest.read_bytes())
+    if (dest.exists() or dest.is_symlink()) and not ours:
+        return f"skipped   {dest} (something else is there)"
+    if remove:
+        dest.unlink(missing_ok=True)
+        return f"removed   {dest}"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    new = dest.with_name(".dibs.new")
+    new.write_bytes(program())
+    new.chmod(0o755)
+    os.replace(new, dest)
+    return f"installed {dest}"
 
 
 def link(dest: Path, source: Path, remove: bool) -> str:
@@ -108,7 +125,7 @@ def link(dest: Path, source: Path, remove: bool) -> str:
 
 def install_skill(args: argparse.Namespace) -> int:
     need_checkout()
-    print(link(Path.home() / ".local/bin/dibs", ROOT / "bin" / "dibs", args.uninstall))
+    print(copy_command(args.uninstall))
     for folder in SKILL_HOMES.values():
         if (Path.home() / folder).parent.is_dir():
             print(link(Path.home() / folder / "herdr-dibs", SKILL, args.uninstall))

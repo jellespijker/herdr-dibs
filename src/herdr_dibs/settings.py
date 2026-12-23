@@ -11,7 +11,7 @@ from pathlib import Path
 from .model import LABEL, NAME, DibsError, amounts
 
 PROJECT_FILE = ".herdr-dibs.toml"
-MACHINE_KEYS = {"ssh", "hostname", "cores", "keep", "mem", "vram", "labels", "max", "never", "jobs", "avoid",
+MACHINE_KEYS = {"ssh", "hostname", "cores", "keep", "mem", "vram", "labels", "max", "never", "only", "jobs", "avoid",
                 "quiet_card", "kinds"}  # fmt: skip
 
 
@@ -77,7 +77,7 @@ class Settings:
                 raise DibsError(f"{where}: unknown key {sorted(set(m) - MACHINE_KEYS)[0]!r}")
             sizes = {k: v for k, v in amounts({k: m[k] for k in ("mem", "vram") if k in m}, where).items()}
             self.machines[name] = {
-                "ssh": "", "hostname": "", "cores": 0, "keep": 0, "max": {}, "never": [], "jobs": 0,
+                "ssh": "", "hostname": "", "cores": 0, "keep": 0, "max": {}, "never": [], "only": [], "jobs": 0,
                 "avoid": 0.0, "quiet_card": 25, **m, **sizes, "labels": _labels(m.get("labels", []), where),
                 "kinds": {k: amounts(v, f"{where}.kinds.{k}") for k, v in m.get("kinds", {}).items()},
             }  # fmt: skip
@@ -94,7 +94,7 @@ class Settings:
             host = socket.gethostname()
             here = host if NAME.match(host) else "here"
             self.machines[here] = {
-                "ssh": "", "hostname": host, "cores": 0, "keep": 0, "max": {}, "never": [], "jobs": 0,
+                "ssh": "", "hostname": host, "cores": 0, "keep": 0, "max": {}, "never": [], "only": [], "jobs": 0,
                 "avoid": 0.0, "quiet_card": 25, "labels": [], "kinds": {},
             }  # fmt: skip
 

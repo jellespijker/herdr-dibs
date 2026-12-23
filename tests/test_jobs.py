@@ -263,3 +263,47 @@ def test_a_waiting_job_that_was_killed_gets_no_place(farm: Farm):
     farm.dibs("on", "small")
     assert farm.dibs("run", "--on", "small", "--wait", "1s", "--", "echo", "alive").stdout == "alive\n"
     assert farm.status()["running"] == []
+
+
+def test_a_failing_test_is_no_trouble(farm: Farm):
+    assert farm.dibs("run", "--", "sh", "-c", "exit 3").returncode == 3
+    state = farm.status()
+    assert state["new_failures"] == 0 and [e["trouble"] for e in state["failures"]] == [False]
+    farm.dibs("run", "--", "sh", "-c", "exit 255")
+    assert farm.status()["new_failures"] == 1
+
+
+def test_a_job_leaves_no_folder(farm: Farm, tmp_path: Path):
+    env = {"HOME": str(tmp_path)}
+    jobs = tmp_path / ".cache/herdr-dibs/jobs"
+    r = farm.dibs("run", "--", "sh", "-c", 'mkdir -p ~/$DIBS_DIR && touch ~/$DIBS_DIR/x && ls -d ~/$DIBS_DIR', env=env)
+    assert r.stdout.strip().startswith(str(jobs)) and list(jobs.iterdir()) == []
+    p = farm.start("run", "--", "sh", "-c", "mkdir -p ~/$DIBS_DIR && sleep 60", env=env)
+    farm.until(lambda s: list(jobs.iterdir()))
+    p.kill()
+    farm.until(lambda s: not list(jobs.iterdir()))
+
+
+def test_a_handheld_takes_only_play(farm: Farm):
+    handheld = '[machines.deck]\nssh = "me@deck"\ncores = 8\nlabels = ["handheld"]\nonly = ["play"]\n'
+    farm.settings((farm.tmp / "config/settings.toml").read_text() + handheld)
+    farm.machine("deck", 8, card=(3, 700))
+    assert farm.dibs("run", "--kind", "play", "--", "sh", "-c", "echo $DIBS_MACHINE").stdout == "deck\n"
+    r = farm.dibs("run", "--kind", "node", "--on", "deck", "--", "true")
+    assert r.returncode == 64 and "takes no node jobs" in r.stderr
+    farm.machine("deck", 8, card=(80, 700))  # somebody plays
+    r = farm.dibs("run", "--kind", "play", "--wait", "1s", "--", "true")
+    assert r.returncode in (0, 76)
+
+
+def test_a_mistake_in_the_settings_ends_no_job(farm: Farm):
+    path = farm.tmp / "config/settings.toml"
+    good = path.read_text()
+    farm.dibs("off", "small")
+    running = farm.start("run", "--on", "big", "--cores", "all", "--", "sh", "-c", "sleep 4; echo done")
+    farm.until(lambda s: s["running"])
+    waiting = farm.start("run", "--on", "big", "--", "echo", "me too")
+    farm.until(lambda s: s["waiting"])
+    path.write_text(good + "\n[machines.new]\nword = 1\n")
+    assert running.communicate(timeout=20)[0] == "done\n" and running.returncode == 0
+    assert waiting.communicate(timeout=20)[0] == "me too\n" and waiting.returncode == 0

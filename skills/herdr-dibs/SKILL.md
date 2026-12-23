@@ -25,6 +25,7 @@ straight through.
 | `browser` | headless browsers, screenshots | 3 cores and a graphics card |
 | `ai` | a ComfyUI or Ollama batch | the graphics card, one batch at a time |
 | `time` | measuring frame rates or speed | a whole quiet machine |
+| `play` | a play test on a handheld, as a player has it | the whole handheld, while nobody plays on it |
 
 A project can have its own kinds in `.herdr-dibs.toml`. Light work (reading files, git, a test of a second or two) needs
 no place.
@@ -36,6 +37,17 @@ no place.
 - A plain command such as `make` runs on this computer, so say `--on here`.
 - `--on NAME` picks a machine, for before-and-after measurements that need the same one. Use it on the command line only.
 - In the ssh command, pass the job on, so that it can be ended there: `ssh "$DIBS_HOST" "export DIBS_JOB=$DIBS_JOB; ..."`.
+
+## Leave nothing behind
+
+A test copy that stays on a machine fills its disk. Put it in `$DIBS_DIR`, a folder of this job alone, relative to the
+home folder there. `dibs` removes it when the job ends, also when it is killed, so copy the results back first:
+
+```sh
+ssh "$DIBS_HOST" "mkdir -p $DIBS_DIR" && rsync -a ./ "$DIBS_HOST:$DIBS_DIR/"
+```
+
+Keep builds that must stay (for a faster next build) in a folder with a fixed name, and remove it with its worktree.
 
 ## Devices
 

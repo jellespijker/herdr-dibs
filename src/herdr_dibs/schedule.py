@@ -56,6 +56,11 @@ def free_devices(job: dict, wanted: list[str], jobs: dict, settings: Settings, o
     return chosen
 
 
+def refuses(m: dict, job: dict) -> bool:
+    kinds = {job["base"], job["kind"]}
+    return bool(kinds.intersection(m["never"]) or (m["only"] and not kinds.intersection(m["only"])))
+
+
 def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings: Settings, now: float) -> tuple[str, float]:
     """("", score) when the job fits on this machine now, else (reason, 0). `there`: the jobs that run on it."""
     m = settings.machines[name]
@@ -63,7 +68,7 @@ def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings
     _, labels = split_needs(req, settings)
     if any(label not in m["labels"] for label in labels):
         return "it lacks a label", 0.0
-    if job["base"] in m["never"] or job["kind"] in m["never"]:
+    if refuses(m, job):
         return f"no {job['kind']} jobs there", 0.0
     if name in job.get("tried", []):
         return "the script could not reach it", 0.0
@@ -239,7 +244,7 @@ def impossible(job: dict, settings: Settings) -> str:
         labels = split_needs(r, settings)[1]
         if any(x not in m["labels"] for x in labels):
             why.append(f"{name} lacks {', '.join(x for x in labels if x not in m['labels'])}")
-        elif job["base"] in m["never"] or job["kind"] in m["never"]:
+        elif refuses(m, job):
             why.append(f"{name} takes no {job['kind']} jobs")
         elif m["cores"] and r["cores"] != "all" and r["cores"] > m["cores"] - m["keep"]:
             why.append(f"{name} has {m['cores'] - m['keep']} cores to give")

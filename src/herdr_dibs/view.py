@@ -25,6 +25,8 @@ def machine_text(m: dict) -> str:
     if m["other"]:
         parts.append(f"{m['other']:g} busy with other work")
     parts.append(f"{m['mem_free']:g} GB memory free")
+    if m.get("disk_total") and m["disk_free"] < m["disk_total"] / 10:
+        parts.append(f"disk nearly full: {m['disk_free']:g} GB left")
     if m["card"]:
         parts.append(f"graphics card {m['card']['busy']:.0f}% busy, {m['card']['free']:g} GB free")
     if m["age"] > 120:
@@ -47,9 +49,10 @@ def text(state: dict) -> str:
             out.append(f"  {job_text(j)}{until}")
     out.append(f"\nWaiting: {len(state['waiting']) or 'nobody'}")
     out += [f"  {n}. {job_text(j)}\n     {j['why']}" for n, j in enumerate(state["waiting"], 1)]
-    if state["failures"]:
-        out.append(f"\nWent wrong lately ({state['new_failures']} new):")
-        for e in state["failures"][:8]:
+    for title, trouble in ((f"Went wrong lately ({state['new_failures']} new)", True), ("Ended with an error of their own", False)):
+        events = [e for e in state["failures"] if e.get("trouble", True) == trouble]
+        out += [f"\n{title}:"] if events else []
+        for e in events[:8]:
             label = f" ({e['label']})" if e["label"] else ""
             code = f", exit {e['code']}" if e["code"] is not None else ""
             at = time.strftime("%a %H:%M", time.localtime(e["at"]))
