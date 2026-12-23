@@ -47,6 +47,8 @@ home folder there. `dibs` removes it when the job ends, also when it is killed, 
 ssh "$DIBS_HOST" "mkdir -p $DIBS_DIR" && rsync -a ./ "$DIBS_HOST:$DIBS_DIR/"
 ```
 
+If one job starts several runs, give each its own subfolder of `$DIBS_DIR`.
+
 Keep builds that must stay (for a faster next build) in a folder with a fixed name, and remove it with its worktree.
 
 ## Devices
