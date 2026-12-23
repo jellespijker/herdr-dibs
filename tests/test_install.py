@@ -26,23 +26,35 @@ def test_the_command_works_as_one_file_on_another_computer(farm: Farm, tmp_path:
     assert r.stdout == "hi\n" or "busy" in r.stderr
 
 
-def test_the_row_goes_in_and_out_of_the_layout(farm: Farm, tmp_path: Path):
+FAKE_APP = """#!/bin/sh
+case "$1 $2" in
+  "status ") echo "{\\"layout\\": \\"$(cat "$HERDR_APP_HOME/shown")\\"}" ;;
+  "do layout.clone") cd "$HERDR_APP_HOME"; cp layouts/main.json layouts/main-dibs.json; echo main-dibs > shown ;;
+  *) exit 1 ;;
+esac
+"""
+
+
+def test_the_row_goes_into_a_clone_and_out_again(farm: Farm, tmp_path: Path):
     app = tmp_path / "app"
     (app / "layouts").mkdir(parents=True)
+    (app / "herdr-app").write_text(FAKE_APP)
+    (app / "herdr-app").chmod(0o755)
+    (app / "shown").write_text("main\n")
     layout = {"id": "root", "children": [{"id": "sidebar", "children": [{"id": "agents"}, {"id": "sidebar-footer"}]}, {"id": "work"}]}
-    path = app / "layouts" / "main.json"
-    path.write_text(json.dumps(layout))
-    env = {"HERDR_APP_HOME": str(app)}
+    (app / "layouts" / "main.json").write_text(json.dumps(layout))
+    env = {"HERDR_APP_HOME": str(app), "PATH": f"{app}:{os.environ['PATH']}"}
 
-    def sidebar() -> list[str]:
-        return [c["id"] for c in json.loads(path.read_text())["children"][0]["children"]]
+    def read(name: str) -> dict:
+        return json.loads((app / "layouts" / f"{name}.json").read_text())
 
     for _ in range(2):
-        assert farm.dibs("install-app-mod", "--row", env=env).returncode == 0
-        assert sidebar() == ["agents", "dibs-row", "sidebar-footer"]
-    assert (app / "mods/herdr-dibs/main.js").is_file()
+        r = farm.dibs("install-app-mod", "--row", env=env)
+        assert r.returncode == 0, r.stderr
+        assert [c["id"] for c in read("main-dibs")["children"][0]["children"]] == ["agents", "dibs-row", "sidebar-footer"]
+    assert read("main") == layout and (app / "mods/herdr-dibs/main.js").is_file()
     farm.dibs("install-app-mod", "--uninstall", env=env)
-    assert json.loads(path.read_text()) == layout and not (app / "mods/herdr-dibs").exists()
+    assert read("main-dibs") == layout and not (app / "mods/herdr-dibs").exists()
 
 
 def test_the_skill_is_linked_and_nothing_of_others_is_touched(farm: Farm, tmp_path: Path):

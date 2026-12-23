@@ -12,6 +12,7 @@ import tarfile
 import tempfile
 import time
 import zipapp
+from collections.abc import Callable
 from pathlib import Path
 
 from .model import EXIT_NO_HOME, DibsError
@@ -23,13 +24,14 @@ SKILL = ROOT / "skills" / "herdr-dibs"
 MOD = ROOT / "mods" / "herdr-dibs"
 PROGRAM = ".local/share/herdr-dibs/dibs.pyz"
 SKILL_HOMES = {"claude": ".claude/skills", "agents": ".agents/skills", "agy": ".gemini/config/skills"}
+SHIPPED = ("main", "terminals", "win98")
 ROW = {"id": "dibs-row", "type": "block", "size": {"px": 30}, "content": {"mod": "herdr-dibs", "props": {"part": "row"}}}
 
 
 def add_commands(sub: argparse._SubParsersAction) -> None:
     sub.add_parser("install-skill", help="link the command and teach your agents").add_argument("--uninstall", action="store_true")
     mod = sub.add_parser("install-app-mod", help="put the panel into the Herdr app")
-    mod.add_argument("--row", action="store_true", help="also add the small row above the sidebar footer of your main layout")
+    mod.add_argument("--row", action="store_true", help="also add the small row above the sidebar footer of the shown layout")
     mod.add_argument("--uninstall", action="store_true")
     sub.add_parser("install-home", help="put the program on the computer that is your home")
     on = sub.add_parser("install-on", help="put the command and the skill on another computer that starts jobs")
@@ -117,39 +119,81 @@ def app_home() -> Path:
     return Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config/herdr-app")
 
 
-def change_row(add: bool) -> str:
-    """Adds or removes our one block in the main layout; everything else stays as it is."""
-    path = app_home() / "layouts" / "main.json"
+def app(*args: str) -> str:
+    try:
+        r = subprocess.run(["herdr-app", *args], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise DibsError(f"herdr-app: {err}") from err
+    if r.returncode != 0:
+        raise DibsError(f"the row needs an open Herdr window: {(r.stderr or r.stdout).strip()}")
+    return r.stdout
+
+
+def edit_layout(path: Path, change: Callable[[list], bool]) -> bool:
+    """Applies `change` to the first list of children that takes it. Keeps a copy of the file as it was."""
     layout = json.loads(path.read_text())
 
     def visit(node: dict) -> bool:
         children = node.get("children", [])
-        ours = [n for n, c in enumerate(children) if c.get("id") == ROW["id"]]
-        if ours and not add:
-            del children[ours[0]]
-            return True
-        if add and not ours:
-            for n, child in enumerate(children):
-                if child.get("id") == "sidebar-footer":
-                    children.insert(n, ROW)
-                    return True
-        return any(visit(c) for c in children)
+        return change(children) or any(visit(c) for c in children)
 
     if not visit(layout):
-        return f"unchanged {path}"
-    backup = path.with_name(f"main.json.before-dibs-{int(time.time())}")
-    shutil.copy2(path, backup)
-    tmp = path.with_name(".main.json.dibs")
+        return False
+    shutil.copy2(path, path.with_name(f"{path.name}.before-dibs-{int(time.time())}"))
+    tmp = path.with_name(f".{path.name}.dibs")
     tmp.write_text(json.dumps(layout, indent=2) + "\n")
     os.replace(tmp, path)
-    return f"changed   {path} (the old one is {backup.name})"
+    return True
+
+
+def add_row() -> str:
+    """Puts our one block in the shown layout. Herdr restores its own layouts at every start, so those are cloned first."""
+    name = json.loads(app("status"))["layout"]
+    path = app_home() / "layouts" / f"{name}.json"
+    if f'"{ROW["id"]}"' in path.read_text():
+        return f"present   the row, in the layout {name}"
+    if '"sidebar-footer"' not in path.read_text():
+        return f"skipped   the row: the layout {name} has no sidebar footer; add the block yourself: {json.dumps(ROW)}"
+    if name in SHIPPED:
+        clone = f"{name}-dibs"
+        path = app_home() / "layouts" / f"{clone}.json"
+        if path.exists():
+            app("do", "layout.switch", json.dumps({"name": clone}))
+        else:
+            app("do", "layout.clone", json.dumps({"name": name, "as": clone}))
+            for _ in range(50):
+                if path.exists():
+                    break
+                time.sleep(0.1)
+        name = clone
+
+    def change(children: list) -> bool:
+        at = next((n for n, c in enumerate(children) if c.get("id") == "sidebar-footer"), None)
+        if at is None or any(c.get("id") == ROW["id"] for c in children):
+            return False
+        children.insert(at, ROW)
+        return True
+
+    edit_layout(path, change)
+    return f"installed the row, in the layout {name}"
+
+
+def remove_rows() -> list[str]:
+    def change(children: list) -> bool:
+        at = next((n for n, c in enumerate(children) if c.get("id") == ROW["id"]), None)
+        if at is not None:
+            del children[at]
+        return at is not None
+
+    paths = sorted((app_home() / "layouts").glob("*.json"))
+    return [f"removed   the row from the layout {p.stem}" for p in paths if edit_layout(p, change)]
 
 
 def install_app_mod(args: argparse.Namespace) -> int:
     need_checkout()
     dest = app_home() / "mods" / "herdr-dibs"
     if args.uninstall:
-        print(change_row(False))
+        print("\n".join(remove_rows()) or "no layout has the row")
         if dest.is_dir() and (dest / "mod.json").is_file():
             shutil.rmtree(dest)
             print(f"removed   {dest}")
@@ -162,7 +206,7 @@ def install_app_mod(args: argparse.Namespace) -> int:
             os.replace(tmp, dest / source.name)
     print(f"installed {dest}")
     if args.row:
-        print(change_row(True))
+        print(add_row())
     return 0
 
 
