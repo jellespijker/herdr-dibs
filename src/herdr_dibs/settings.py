@@ -120,7 +120,8 @@ def project_of(cwd: Path, command: str = "") -> tuple[str, Path | None]:
         out = git(place, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir").splitlines()
         if len(out) == 2:
             common = Path(out[1])
-            return (common.parent.name if common.name == ".git" else common.name.removesuffix(".git")), Path(out[0])
+            name = common.parent.name if common.name == ".git" else common.name.removesuffix(".git")
+            return name.lstrip(".") or "home", Path(out[0])
     return places[-1].name or "home", None
 
 

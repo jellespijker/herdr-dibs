@@ -47,6 +47,12 @@ def test_worktrees_belong_to_their_repository(tmp_path: Path):
     assert project_of(tmp_path) == (tmp_path.name, None)
 
 
+def test_a_hidden_git_folder_gives_a_plain_name(tmp_path: Path):
+    tree = tmp_path / "checkout"
+    subprocess.run(["git", "init", "-q", f"--separate-git-dir={tmp_path / '.thing.git'}", str(tree)], check=True)
+    assert project_of(tree) == ("thing", tree)
+
+
 def test_wrong_settings_are_named():
     with pytest.raises(DibsError, match=r"machines\.big: unknown key 'colour'"):
         Settings({"machines": {"big": {"colour": "red"}}})
