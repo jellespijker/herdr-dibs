@@ -421,7 +421,8 @@ def snapshot(state: dict, settings: Settings, turn: object, now: float) -> dict:
             "disk_total": seen.get("disk_total"), "card": seen.get("card"), "kept": turn.kept.get(name),
         })  # fmt: skip
     # A job that ran and said no (a failing test) is an ordinary answer; 255 is ssh losing its machine.
-    failures = [e | {"trouble": e["what"] != "failed" or e["code"] == 255} for e in state["events"] if e["code"] not in (0, None) or e["what"] in ("connection lost", "killed")]
+    bad = [e for e in state["events"] if e["code"] not in (0, None) or e["what"] in ("connection lost", "killed")]
+    failures = [e | {"trouble": e["what"] != "failed" or e["code"] == 255} for e in bad]
     line = {i: n for n, i in enumerate(turn.line)}
     return {
         "version": __version__, "now": now, "machines": machines,
