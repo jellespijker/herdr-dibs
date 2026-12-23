@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 from . import __version__, client, install, view
+from .agent import agent
 from .model import EXIT_NO_HOME, KINDS, NAME, DibsError, amounts, seconds
 from .remote import probe
 from .settings import PROJECT_FILE, config_dir, home_name, known_devices, project_file, project_of, read_toml, remember_devices
@@ -36,6 +37,7 @@ def parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="wait for a place, run a command, give the place back", usage="dibs run [options] -- command ...")
     run.add_argument("--kind", default="", help=f"a preset: {', '.join(KINDS)}, or one from {PROJECT_FILE}")
     add_needs(run)
+    run.add_argument("--urgent", default="", metavar="WHY", help="go before the ordinary jobs; first agree on it with the other agents")
     run.add_argument("--here-too", action="store_true", help="this computer will do as well, for a command that can run without ssh")
     run.add_argument("--cores", type=cores, help='a number, or "all"')
     run.add_argument("--mem", metavar="SIZE", help="memory, such as 24G")
@@ -67,6 +69,10 @@ def parser() -> argparse.ArgumentParser:
         sub.add_parser(name, help=text).add_argument("names", nargs="+")
     for name, text in (("front", "move a waiting job to the front (for people, not for agents)"), ("end", "end a job")):
         sub.add_parser(name, help=text).add_argument("id")
+    urgent = sub.add_parser("urgent", help="let your waiting job go before the ordinary ones; without WHY: shows whom to ask")
+    urgent.add_argument("id")
+    urgent.add_argument("why", nargs="?", default="", help="the reason and who agreed; everybody sees it")
+    urgent.add_argument("--off", action="store_true", help="make it an ordinary job again")
     sub.add_parser("seen", help="mark the failures as seen")
 
     tell = sub.add_parser("advice", help="what the finished jobs say about where work runs best")
@@ -109,6 +115,7 @@ def make_job(args: argparse.Namespace, command: str) -> dict:
     return {
         "project": args.project or own.get("project") or project, "label": args.label[:60], "kind": kind,
         "base": base or "node", "file": chain, "asked": asked, "on": args.on, "checkout": client.folder_key(top),
+        "urgent": " ".join(getattr(args, "urgent", "").split()), "agent": agent(),
         "using": getattr(args, "hold", ""), "here_too": getattr(args, "here_too", False),
     }  # fmt: skip
 
@@ -149,6 +156,17 @@ def cmd_hold(args: argparse.Namespace) -> int:
 def cmd_status(args: argparse.Namespace) -> int:
     state = client.status(look=not args.no_look)
     print(json.dumps(state) if args.json else view.text(state))
+    return 0
+
+
+def cmd_urgent(args: argparse.Namespace) -> int:
+    why = " ".join(args.why.split())
+    if why and args.off:
+        raise DibsError("give a reason or --off, not both")
+    if why or args.off:
+        client.ask(op="urgent", id=args.id, why=why)
+        return 0
+    print(view.whom_to_ask(client.status(look=False), args.id))
     return 0
 
 
@@ -243,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
 
         return home.main()
     commands = {"run": cmd_run, "copy": cmd_copy, "hold": cmd_hold,
-                "status": cmd_status, "advice": cmd_advice, "add": cmd_add, "doctor": cmd_doctor}
+                "status": cmd_status, "urgent": cmd_urgent, "advice": cmd_advice, "add": cmd_add, "doctor": cmd_doctor}
     try:
         if args.op == "_guard":
             return client.guard(args.job, args.host)

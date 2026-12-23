@@ -137,12 +137,35 @@ Reading a device's status or logs needs no place.
 | 137, 143 | the job was killed: ended by the person, or out of memory | look at `dibs status` first; it is no test result |
 | any other | the command's own | |
 
-`dibs status` shows everything. The label is visible to all, so no secrets in it. In a temporary copy of a project, add
+`dibs status` shows everything: for each waiting job how long it has waited, how long it waits at most, and which agent sent it.
+The label is visible to all, so no secrets in it. In a temporary copy of a project, add
 `--project NAME`, or it counts as another project.
+
+## Urgent jobs
+
+You may let a job of your own go before the ordinary ones. Every job that it passes waits longer, so talk to the others first.
+
+```sh
+dibs urgent ID                                                  # changes nothing; shows the agents whose jobs it would pass
+dibs urgent ID "release blocked by this test; agreed with X"    # now it goes first; everybody sees the reason
+dibs urgent ID --off                                            # no longer needed
+dibs run --urgent "..." --kind node -- ./test.sh                # at once, when you have already agreed on it
+```
+
+1. Look up your job in `dibs status`, and ask with `dibs urgent ID` whom it would pass.
+2. Send those agents one message (in Claude Code: `SendMessage` to the name shown): which job, why it cannot wait, how long it
+   takes. A job without a known sender is from an older `dibs` or a timer; you cannot ask, so say that in the reason.
+3. They agree, or nobody has answered after 5 minutes: make it urgent, and write in the reason who agreed or did not answer.
+   Somebody objects: settle it together. If you cannot, leave the job as it is and let the person decide.
+
+- Good reasons: the person waits for it, or others are blocked by it. "It has waited long" is none: everybody has.
+- When another agent asks you, answer soon and look at the work of all, not only at yours. An agreement counts for that one job.
+- Make only the job urgent that you need, not a row of them. It does not stop a running job.
 
 ## Do not
 
-- Do not use `dibs front`, `end`, `on` or `off`, or `--even-if-offline`, unless the person asks for it. They are theirs.
+- Do not use `dibs front`, `end`, `on` or `off`, or `--even-if-offline`, unless the person asks for it. They are theirs. For your own
+  waiting job there is `dibs urgent`.
 - Do not go around the line because it is long.
 - Do not write a machine's name, address or login in a committed file. `.herdr-dibs.toml` says what a job needs:
 

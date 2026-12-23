@@ -28,6 +28,10 @@ _Avoid_: Tag, capability
 One command that needs one or more **Resources** while it runs.
 _Avoid_: Task, run, workload
 
+**Agent**:
+The coding agent that asked for a **Job**, by the name under which the others can send it a message.
+_Avoid_: Session, user, bot
+
 **Kind**:
 A named preset of what a **Job** needs, such as "build" or "browser".
 _Avoid_: Type, profile, class
@@ -53,6 +57,10 @@ _Avoid_: Reservation, booking
 **Line**:
 The **Jobs** that are waiting for a **Place**, in the order in which they will get one.
 _Avoid_: Queue, backlog
+
+**Urgent**:
+Said of a waiting **Job** that goes before the ordinary ones, with a reason that everybody sees. An **Agent** may say so of its own **Job** after talking to the **Agents** whose **Jobs** it passes. What the person moves to the front goes before it.
+_Avoid_: Priority, escalated, important
 
 **Home**:
 The one computer that keeps the **Line** and knows who holds which **Place**.

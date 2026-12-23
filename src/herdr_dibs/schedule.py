@@ -122,15 +122,27 @@ def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings
     return "", (booked + other + cores) / total + m["avoid"]
 
 
+def rank(job: dict) -> int:
+    """0: moved to the front by the person, 1: urgent, 2: any other."""
+    return 0 if job.get("front") else 1 if job.get("urgent") else 2
+
+
 def in_order(waiting: list[dict], used: dict[str, float]) -> list[dict]:
-    """The line: moved to the front first, then by turns, the project that used least recently first."""
-    front = sorted((j for j in waiting if j.get("front")), key=lambda j: j["front"])
-    rest: dict[str, list[dict]] = {}
-    for j in sorted((j for j in waiting if not j.get("front")), key=lambda j: j["since"]):
-        rest.setdefault(j["project"], []).append(j)
+    """The line: moved to the front, then urgent, then the others."""
+    order = sorted((j for j in waiting if rank(j) == 0), key=lambda j: j["front"])
     last = dict(used)
-    turn = max([0.0, *used.values()])
-    order = front
+    for which in (1, 2):
+        order += by_turns([j for j in waiting if rank(j) == which], last)
+    return order
+
+
+def by_turns(jobs: list[dict], last: dict[str, float]) -> list[dict]:
+    """The project that used least recently first. Notes in `last` who had a turn."""
+    rest: dict[str, list[dict]] = {}
+    for j in sorted(jobs, key=lambda j: j["since"]):
+        rest.setdefault(j["project"], []).append(j)
+    turn = max([0.0, *last.values()])
+    order = []
     while rest:
         project = min(rest, key=lambda p: (last.get(p, 0.0), rest[p][0]["since"]))
         order.append(rest[project].pop(0))
@@ -200,9 +212,9 @@ def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict
     def there(name: str) -> list[dict]:
         return [j for j in jobs.values() if j["status"] == "running" and j["machine"] == name]
 
-    # A job that has waited long gets one machine that only our own jobs keep from it.
-    for job in sorted(order, key=lambda j: (not j.get("front"), j["since"])):
-        if now - job["since"] < LARGE_AFTER or not wants_machine(job, settings):
+    # A job that has waited long, or goes first, gets one machine that only our own jobs keep from it.
+    for job in sorted(order, key=lambda j: (rank(j), j["since"])):
+        if (rank(job) == 2 and now - job["since"] < LARGE_AFTER) or not wants_machine(job, settings):
             continue
         could = [n for n in candidates(job, settings, off) if n not in turn.kept
                  and fit(job, n, there(n), measured.get(n), settings, now)[0]
@@ -228,8 +240,9 @@ def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict
             why = {}
             for name in candidates(job, settings, off):
                 keeper = jobs.get(turn.kept.get(name, job["id"]))
-                if keeper and keeper["id"] != job["id"] and not slips_by(job, keeper, there(name), times or {}, settings, now):
-                    why[name] = "kept free for a job that waited longer"
+                if keeper and keeper["id"] != job["id"] and rank(keeper) <= rank(job) \
+                        and not slips_by(job, keeper, there(name), times or {}, settings, now):
+                    why[name] = "kept free for a job that " + ("goes first" if rank(keeper) < 2 else "waited longer")
                     continue
                 reason, score = fit(job, name, there(name), measured.get(name), settings, now)
                 if reason:

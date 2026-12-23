@@ -6,12 +6,13 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
-from conftest import DIBS, SETTINGS, Farm
+from conftest import DIBS, ROOT, SETTINGS, Farm
 
 
 def names(state: dict, which: str) -> list[str]:
@@ -205,6 +206,42 @@ def test_off_on_front_and_end(farm: Farm):
     assert state["new_failures"] == 1
     farm.dibs("seen")
     assert farm.status()["new_failures"] == 0
+
+
+def test_agents_see_each_other_and_can_make_a_job_urgent(farm: Farm):
+    farm.dibs("off", "big", "small")
+    for n in "abc":
+        extra = ["--urgent", "the release  waits"] if n == "b" else []
+        farm.start("run", "--label", n, *extra, "--", "sleep", "30", env={"DIBS_AGENT": f"agent {n}"})
+        farm.until(lambda s, n=n: n in names(s, "waiting"))
+    state = farm.status()
+    assert names(state, "waiting") == ["b", "a", "c"]
+    b, a, c = state["waiting"]
+    assert b["urgent"] == "the release waits" and not a["urgent"] and a["wait"] == 900 and a["agent"] == "agent a"
+    text = farm.dibs("status", "--no-look").stdout
+    assert 'of at most 15:00, by "agent a" on' in text and "URGENT: the release waits" in text
+    ask = farm.dibs("urgent", c["id"][:5]).stdout
+    assert '"agent a" on' in ask and '"agent c"' not in ask and "Goes first already: " + b["id"][:4] in ask
+    assert names(farm.status(), "waiting") == ["b", "a", "c"]  # asking whom to ask changes nothing
+    assert farm.dibs("urgent", c["id"], "me too; agreed with agent a").returncode == 0
+    assert names(farm.status(), "waiting") == ["b", "c", "a"]
+    assert farm.dibs("urgent", b["id"], "--off").returncode == 0
+    assert names(farm.status(), "waiting") == ["c", "a", "b"]
+    farm.dibs("on", "small")
+    farm.until(lambda s: names(s, "running") == ["c"])
+    assert farm.dibs("urgent", c["id"], "late").returncode == 64
+    assert farm.dibs("urgent", c["id"]).returncode == 64
+
+
+def test_the_name_of_the_agent(farm: Farm, tmp_path: Path):
+    (tmp_path / "sessions").mkdir()
+    (tmp_path / "sessions" / "41.json").write_text('{"sessionId": "s-1", "name": "The  fast game"}')
+    env = {"DIBS_AGENT": "", "CLAUDE_CONFIG_DIR": str(tmp_path), "CLAUDE_PID": "41", "HC_TERMINAL_ID": ""}
+    code = "import sys; sys.path.insert(0, 'src'); from herdr_dibs.agent import agent; print(agent())"
+    for session, name in (("s-1", "The fast game"), ("another-one", "claude another-"), ("", "")):
+        full = {**os.environ, **env, "CLAUDE_CODE_SESSION_ID": session}
+        out = subprocess.run([sys.executable, "-c", code], env=full, cwd=ROOT, capture_output=True, text=True, check=True)
+        assert out.stdout.strip() == name
 
 
 def test_a_project_brings_its_own_kinds(farm: Farm, tmp_path: Path):

@@ -108,10 +108,12 @@ export default class Dibs extends View {
   job(t, j, buttons) {
     return h_flex().id(`job-${j.id}`).min_h(28).gap(10).items_center().text_size(12.5)
       .child(div().flex_none().text_color(t.foreground).child(j.project))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child([j.label, j.kind, `from ${j.from}`].filter(Boolean).join(" · ")))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child([j.label, j.kind, j.agent ? `by ${j.agent}` : `from ${j.from}`].filter(Boolean).join(" · ")))
+      .when(Boolean(j.urgent), (e) => e.child(div().flex_none().max_w(260).truncate().text_color(t.working).child(`urgent: ${j.urgent}`)))
+      .when(j.front, (e) => e.child(div().flex_none().text_color(t.working).child("moved to the front")))
       .when(j.lost, (e) => e.child(div().flex_none().text_color(t.blocked).child("connection lost")))
       .when(j.overdue, (e) => e.child(div().flex_none().text_color(t.blocked).child("overdue")))
-      .child(div().flex_none().text_color(t.muted).child(j.until ? `held until ${at(j.until)}` : clock(j.secs)))
+      .child(div().flex_none().text_color(t.muted).child(j.until ? `held until ${at(j.until)}` : j.wait ? `waited ${clock(j.secs)} of at most ${clock(j.wait)}` : clock(j.secs)))
       .children(buttons);
   }
 

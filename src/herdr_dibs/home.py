@@ -135,7 +135,7 @@ def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int
         used = job.get("used")
         store.remember(state["events"][-1] | {
             "waited": round(job["started"] - job["since"], 1), "pinned": len(job.get("on", [])) == 1, "cores": job["cores"],
-            "prep": job.get("prep", 0),
+            "prep": job.get("prep", 0), "urgent": bool(job.get("urgent")), "agent": job.get("agent", ""),
             "used": {"cores": round(used["cpu"] / used["secs"], 2), "mem": used["mem"]} if used else None,
         })  # fmt: skip
         if what in ("ended", "failed") and work(job):
@@ -302,6 +302,8 @@ class Connection:
                 text = "only devices can be held; a machine is free again when its job ends"
                 self.send(ev="error", text=text, code=EXIT_USAGE)
                 return
+            if job.setdefault("urgent", ""):
+                job["urgent"] = {"why": job["urgent"][:100], "at": now}
             wait = requirements(job, settings)["wait"]
             job["deadline"] = now + max(wait, 10.0)  # time to measure the machines at least once
             alive = self.store.take_alive(job["session"])
@@ -464,7 +466,7 @@ def answer(store: Store, message: dict) -> dict:
                     raise DibsError(f"you have no machine or device called {name!r}")
             rest = [n for n in state["off"] if n not in message["names"]]
             state["off"] = rest if op == "on" else sorted({*rest, *message["names"]})
-        elif op in ("front", "end", "release"):
+        elif op in ("front", "urgent", "end", "release"):
             found = [j for j in jobs.values() if j["id"].startswith(message["id"])]
             if op == "release" and not found:
                 found = [j for j in jobs.values() if message["id"] in j["devices"]]
@@ -473,6 +475,10 @@ def answer(store: Store, message: dict) -> dict:
                 raise DibsError(f"{'no' if not found else 'more than one'} such {'hold' if op == 'release' else 'job'}: {message['id']}")
             if op == "front":
                 found[0]["front"] = now
+            elif op == "urgent":
+                if found[0]["status"] != "waiting":
+                    raise DibsError(f"{found[0]['id'][:4]} is not waiting any more")
+                found[0]["urgent"] = {"why": message["why"][:100], "at": now} if message["why"] else ""
             elif found[0]["status"] == "held":
                 leave(store, state, found[0], "released", now)
             else:
@@ -493,6 +499,8 @@ def snapshot(state: dict, settings: Settings, turn: object, now: float) -> dict:
         out = {k: j.get(k) for k in keys}
         return out | {
             "secs": now - (j["started"] or j["since"]), "lost": "lost" in j, "front": bool(j.get("front")),
+            "urgent": (j.get("urgent") or {}).get("why", ""), "agent": j.get("agent", ""),
+            "wait": j["deadline"] - j["since"] if j["status"] == "waiting" else None,
             "overdue": j["status"] == "running" and now - j["started"] > j["overdue"], "why": turn.why.get(j["id"], ""),
         }  # fmt: skip
 

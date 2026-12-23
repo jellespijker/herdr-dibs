@@ -174,3 +174,31 @@ def test_a_short_job_slips_by_when_it_delays_nobody():
     nearly, large = {**long, "id": "r2", "started": NOW - 390}, job("b", since=0, asked={"cores": 15})
     slower = {**times, "p\tnode\tshort": [150] * 3}
     assert not turn([nearly, long, large, short], s, {"one": seen()}, times=slower).grants  # the large one may fit sooner
+
+
+def test_urgent_goes_before_ordinary_jobs_and_after_what_the_person_moved():
+    urgent = {"why": "release", "at": NOW}
+    t = turn([job("a"), job("u", since=5, urgent=urgent), job("f", since=9, front=NOW)], off=["big", "small"])
+    assert t.line == ["f", "u", "a"]
+
+
+@pytest.mark.parametrize("first", [{"urgent": {"why": "release", "at": NOW}}, {"front": NOW}])
+def test_a_job_that_goes_first_does_not_wait_for_a_machine_kept_for_an_ordinary_job(first: dict):
+    s = settings("[machines.big]\ncores = 16\n")
+    there = running(job("r", asked={"cores": 4}), "big", s)
+    large = job("large", asked={"cores": 16})
+    assert turn([there, large, job("n", since=990)], s, {"big": seen()}).grants == []
+    assert turn([there, large, job("n", since=990, **first)], s, {"big": seen()}).grants == [("n", "big", [])]
+
+
+def test_a_large_urgent_job_gets_a_machine_kept_free_at_once():
+    s = settings("[machines.big]\ncores = 16\n")
+    there = running(job("r", asked={"cores": 4}), "big", s)
+    t = turn([there, job("u", since=999, asked={"cores": 16}, urgent={"why": "x", "at": NOW}), job("n")], s, {"big": seen()})
+    assert t.kept == {"big": "u"} and t.grants == [] and "goes first" in t.why["n"]
+
+
+def test_urgent_jobs_take_turns_between_projects_too():
+    urgent = {"why": "x", "at": NOW}
+    jobs = [job(f"a{n}", project="a", since=n, urgent=urgent) for n in range(3)] + [job("b", project="b", since=9, urgent=urgent)]
+    assert turn(jobs, off=["big", "small"]).line == ["a0", "b", "a1", "a2"]

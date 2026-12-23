@@ -4,14 +4,42 @@ from __future__ import annotations
 
 import time
 
-from .model import clock
+from .model import DibsError, clock
+
+
+def sender(j: dict) -> str:
+    return f'"{j["agent"]}" on {j["from"]}' if j["agent"] else f"an unknown sender on {j['from']}"
+
+
+def whom_to_ask(state: dict, job_id: str) -> str:
+    """The agents whose jobs an urgent job would pass."""
+    line = state["waiting"]
+    mine = [n for n, j in enumerate(line) if j["id"].startswith(job_id)]
+    if len(mine) != 1:
+        raise DibsError(f"{'no' if not mine else 'more than one'} such waiting job: {job_id}")
+    job = line[mine[0]]
+    out = [f"{job['id'][:4]} is number {mine[0] + 1} of {len(line)}. Ordinary jobs of others before it:"]
+    passed: dict[str, list[dict]] = {}
+    for j in line[: mine[0]]:
+        if not (j["front"] or j["urgent"] or (j["agent"] == job["agent"] and j["agent"])):
+            passed.setdefault(sender(j), []).append(j)
+    for who, jobs in passed.items():
+        longest = max(jobs, key=lambda j: j["secs"])
+        out.append(f"  {who}: {len(jobs)}, the longest has waited {clock(longest['secs'])} ({longest['label'] or longest['kind']})")
+    if not passed:
+        out.append("  none, so there is nobody to ask")
+    out += [f"Goes first already: {job_text(j)}" for j in line if j["id"] != job["id"] and (j["front"] or j["urgent"])]
+    out.append(f'Nothing has changed. Ask these agents, then: dibs urgent {job["id"][:4]} "the reason; agreed with ..."')
+    return "\n".join(out)
 
 
 def job_text(j: dict) -> str:
     label = f" ({j['label']})" if j["label"] else ""
     kind = f" {j['kind']}" if j["kind"] else ""
     marks = "".join([" OVERDUE" * j["overdue"], " connection lost" * j["lost"], " moved to the front" * j["front"]])
-    return f"{j['id'][:4]}  {j['project']}{label}{kind}, {clock(j['secs'])}, from {j['from']}{marks}"
+    marks += f" URGENT: {j['urgent']}" if j["urgent"] else ""
+    took = f"waited {clock(j['secs'])} of at most {clock(j['wait'])}" if j["wait"] else clock(j["secs"])
+    return f"{j['id'][:4]}  {j['project']}{label}{kind}, {took}, by {sender(j)}{marks}"
 
 
 def machine_text(m: dict) -> str:
