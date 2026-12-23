@@ -1,0 +1,96 @@
+"""Small shell scripts for another machine (or this one): measure it, and end what a job left behind."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
+
+PROBE = r"""
+cpu() { awk '/^cpu /{i=$5+$6; t=0; for(n=2;n<=9;n++) t+=$n; print i, t}' /proc/stat; }
+a=$(cpu); sleep 0.3; b=$(cpu)
+echo "hostname $(uname -n)"
+echo "cores $(nproc)"
+echo "cpu $a $b"
+awk '/^MemTotal/{print "mem_total", $2} /^MemAvailable/{print "mem_free", $2}' /proc/meminfo
+echo "disk_free $(df -Pk "$HOME" | awk 'NR==2{print $4}')"
+if command -v nvidia-smi >/dev/null 2>&1; then
+  timeout 5 nvidia-smi --query-gpu=utilization.gpu,memory.free,memory.total --format=csv,noheader,nounits 2>/dev/null |
+    head -1 | sed 's/,//g; s/^/card /'
+fi
+"""
+
+# A job is recognised by DIBS_JOB=<id> in the environment of its processes, never by name.
+SWEEP = r"""
+id=$1; n=0
+for sig in TERM KILL; do
+  found=$(grep -lzx "DIBS_JOB=$id" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3)
+  [ -n "$found" ] || break
+  for p in $found; do kill -s "$sig" "$p" 2>/dev/null && n=$((n+1)); done
+  [ "$sig" = KILL ] && break
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 0.3; grep -qzx "DIBS_JOB=$id" /proc/[0-9]*/environ 2>/dev/null || break
+  done
+done
+echo "$n"
+"""
+
+
+def ssh_command(host: str, *command: str) -> list[str]:
+    """How to run a command there. DIBS_SSH replaces ssh in tests."""
+    base = [os.environ["DIBS_SSH"]] if os.environ.get("DIBS_SSH") else SSH
+    return [*base, host, *command]
+
+
+def clean_env() -> dict[str, str]:
+    """Our own helpers must not look like part of a job."""
+    return {k: v for k, v in os.environ.items() if k != "DIBS_JOB"}
+
+
+def script(host: str, text: str, *args: str, timeout: float = 20) -> str | None:
+    command = ssh_command(host, "sh", "-s", "--", *args) if host else ["sh", "-s", "--", *args]
+    try:
+        r = subprocess.run(command, input=text, capture_output=True, text=True, timeout=timeout,
+                           env=clean_env(), start_new_session=True)  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 or r.stdout else None
+
+
+def parse_probe(text: str | None) -> dict | None:
+    rows = {line.split(" ", 1)[0]: line.split(" ")[1:] for line in (text or "").splitlines() if " " in line}
+    try:
+        idle, total, idle2, total2 = (float(x) for x in rows["cpu"])
+        cores = int(rows["cores"][0])
+        out = {
+            "hostname": rows["hostname"][0], "cores": cores,
+            "busy": round(cores * (1 - (idle2 - idle) / max(1.0, total2 - total)), 1),
+            "mem_total": round(int(rows["mem_total"][0]) / 1048576, 1),
+            "mem_free": round(int(rows["mem_free"][0]) / 1048576, 1),
+            "disk_free": round(int(rows["disk_free"][0]) / 1048576, 1), "card": None,
+        }  # fmt: skip
+    except (KeyError, ValueError, IndexError):
+        return None
+    try:
+        busy, free, whole = (float(x) for x in rows["card"])
+        out["card"] = {"busy": busy, "free": round(free / 1024, 1), "total": round(whole / 1024, 1)}
+    except (KeyError, ValueError):
+        pass
+    return out
+
+
+def probe(hosts: dict[str, str]) -> dict[str, dict | None]:
+    """Measures several machines at the same time; None for one that does not answer."""
+    if not hosts:
+        return {}
+    with ThreadPoolExecutor(max_workers=len(hosts)) as pool:
+        texts = pool.map(lambda host: script(host, PROBE), hosts.values())
+        return dict(zip(hosts, map(parse_probe, texts), strict=True))
+
+
+def sweep(host: str, job: str) -> int:
+    """Ends every process of this job there; returns how many it signalled."""
+    out = script(host, SWEEP, job, timeout=30)
+    return int(out) if out and out.strip().isdigit() else 0

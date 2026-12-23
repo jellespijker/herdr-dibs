@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from conftest import DIBS, Farm
+
+
+def test_the_command_works_as_one_file_on_another_computer(farm: Farm, tmp_path: Path):
+    there = tmp_path / "there"
+    there.mkdir()
+    (farm.tmp / "config" / "settings.toml").write_text('home = "me@home"\n')
+    env = {"HOME": str(there)}
+    r = farm.dibs("install-home", env=env)
+    assert r.returncode == 0, r.stderr
+    r = farm.dibs("install-on", "me@other", env=env)
+    assert r.returncode == 0, r.stderr
+    assert (there / ".config/herdr-dibs/settings.toml").read_text() == 'home = "me@home"\n'
+    assert (there / ".claude/skills/herdr-dibs/SKILL.md").is_file()
+    clean = farm.env | env | {"DIBS_CONFIG": str(there / "no-settings")}  # alone, it shares just this computer
+    command = [sys.executable, str(there / ".local/bin/dibs"), "run", "--wait", "1s", "--mem", "0", "--cores", "0.1", "--"]
+    r = subprocess.run([*command, "echo", "hi"], env=clean, capture_output=True, text=True, timeout=30)  # fmt: skip
+    assert r.stdout == "hi\n" or "busy" in r.stderr
+
+
+def test_the_row_goes_in_and_out_of_the_layout(farm: Farm, tmp_path: Path):
+    app = tmp_path / "app"
+    (app / "layouts").mkdir(parents=True)
+    layout = {"id": "root", "children": [{"id": "sidebar", "children": [{"id": "agents"}, {"id": "sidebar-footer"}]}, {"id": "work"}]}
+    path = app / "layouts" / "main.json"
+    path.write_text(json.dumps(layout))
+    env = {"HERDR_APP_HOME": str(app)}
+
+    def sidebar() -> list[str]:
+        return [c["id"] for c in json.loads(path.read_text())["children"][0]["children"]]
+
+    for _ in range(2):
+        assert farm.dibs("install-app-mod", "--row", env=env).returncode == 0
+        assert sidebar() == ["agents", "dibs-row", "sidebar-footer"]
+    assert (app / "mods/herdr-dibs/main.js").is_file()
+    farm.dibs("install-app-mod", "--uninstall", env=env)
+    assert json.loads(path.read_text()) == layout and not (app / "mods/herdr-dibs").exists()
+
+
+def test_the_skill_is_linked_and_nothing_of_others_is_touched(farm: Farm, tmp_path: Path):
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".local/bin").mkdir(parents=True)
+    (home / ".local/bin/dibs").write_text("someone else's")
+    env = {"HOME": str(home)}
+    out = farm.dibs("install-skill", env=env).stdout
+    assert "something else is there" in out and (home / ".claude/skills/herdr-dibs/SKILL.md").is_file()
+    farm.dibs("install-skill", "--uninstall", env=env)
+    assert (home / ".local/bin/dibs").read_text() == "someone else's" and not os.path.lexists(home / ".claude/skills/herdr-dibs")
+
+
+def test_add_and_doctor(farm: Farm, tmp_path: Path):
+    farm.settings("")
+    r = farm.dibs("add", "me@big")
+    assert "added big: 16 cores, 64 GB, graphics card" in r.stdout, r.stderr
+    assert 'max = { browser = 3, ai = 1 }' in (farm.tmp / "config/settings.toml").read_text()
+    assert farm.dibs("add", "me@big").returncode == 64
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "run.sh").write_text("dibs run --on big -- make\n")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    r = farm.dibs("add", "me@small")
+    r = farm.dibs("doctor", cwd=repo)
+    assert r.returncode == 1 and "run.sh contains the name 'big' from your settings" in r.stdout
+
+
+def test_help_names_every_command():
+    r = subprocess.run([*DIBS, "--help"], capture_output=True, text=True, timeout=10)
+    assert all(word in r.stdout for word in ("run", "hold", "status", "install-app-mod")) and "_home" not in r.stdout

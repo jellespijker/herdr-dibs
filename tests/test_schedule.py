@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import tomllib
+
+import pytest
+
+from conftest import SETTINGS
+from herdr_dibs.schedule import impossible, running_part, schedule
+from herdr_dibs.settings import Settings
+
+NOW = 1_000_000.0
+
+
+def settings(text: str = SETTINGS) -> Settings:
+    return Settings(tomllib.loads(text))
+
+
+def seen(cores: int = 16, **more: object) -> dict:
+    card = {"busy": 5, "free": 6, "total": 8}
+    return {"at": NOW, "up": True, "cores": cores, "other": 0, "mem_total": 64, "mem_free": 60, "disk_free": 100, "card": card, **more}
+
+
+def job(name: str, kind: str = "node", project: str = "p", since: float = 0, **more: object) -> dict:
+    return {
+        "id": name, "kind": kind, "base": kind or "node", "project": project, "label": "", "on": [], "on_devices": [], "file": {},
+        "asked": {}, "status": "waiting", "since": NOW - 1000 + since, "machine": "", "devices": [], "started": None,
+        "checkout": "", **more,
+    }  # fmt: skip
+
+
+def turn(jobs: list[dict], s: Settings | None = None, measured: dict | None = None, used: dict | None = None, **more: object):
+    s = s or settings()
+    measured = measured or {"big": seen(), "small": seen(4, card=None)}
+    return schedule(s, {j["id"]: j for j in jobs}, measured, used or {}, more.get("sticky", {}), more.get("off", []), NOW)
+
+
+def running(j: dict, machine: str, s: Settings | None = None) -> dict:
+    return {**j, **running_part(j, machine, [], s or settings(), seen(), NOW - 60)}
+
+
+def test_a_job_gets_the_emptiest_machine():
+    assert turn([job("a")]).grants == [("a", "big", [])]
+
+
+def test_projects_take_turns_and_the_one_that_waited_longest_for_a_turn_is_first():
+    jobs = [job("a1", project="a"), job("a2", project="a", since=1), job("b1", project="b", since=2), job("c1", project="c", since=3)]
+    t = turn(jobs, off=["big", "small"], used={"a": 50, "b": 10})
+    assert t.line == ["c1", "b1", "a1", "a2"]
+
+
+def test_moved_to_the_front_goes_first():
+    t = turn([job("a"), job("b", since=5, front=NOW)], off=["big", "small"])
+    assert t.line == ["b", "a"]
+
+
+def test_limits_per_kind_and_per_machine():
+    first = [running(job(f"r{n}", "browser"), "big") for n in range(2)]
+    t = turn([*first, job("b", "browser", since=990), job("n", since=990)])
+    assert t.grants == [("n", "small", [])] or t.grants == [("n", "big", [])]
+    assert "has its 2 browser jobs" in t.why["b"] and "no graphics card" in t.why["b"]
+    t = turn([running(job("r"), "small"), job("n", on=["small"], since=990)])
+    assert "small: in use" in t.why["n"]
+
+
+def test_cores_of_others_count_and_what_is_kept_for_the_person_is_used_up_first():
+    s = settings("[machines.big]\ncores = 16\nkeep = 4\n")
+    ask = {"cores": 12}
+    assert turn([job("a", asked=ask)], s, {"big": seen(other=4)}).grants
+    assert not turn([job("a", asked={"cores": 10}, since=990)], s, {"big": seen(other=7)}).grants
+    assert impossible(job("a", asked={"cores": 13}), s) == "no machine can do this: big has 12 cores to give"
+
+
+def test_a_job_that_waited_long_gets_a_machine_kept_free():
+    old = job("old", "build", asked={"cores": 16})
+    small = [job(f"s{n}", project="q", since=999) for n in range(3)]
+    t = turn([running(job("r"), "big"), old, *small])
+    assert t.kept == {"big": "old"}
+    assert t.grants == [("s0", "small", [])]
+    fresh = turn([running(job("r"), "big"), {**old, "since": NOW - 10}, *small])
+    assert len(fresh.grants) == 3
+
+
+def test_no_machine_is_kept_free_when_other_work_is_in_the_way():
+    t = turn([running(job("r"), "big"), job("old", "build", asked={"cores": 16})], measured={"big": seen(other=9), "small": seen(4)})
+    assert t.kept == {}
+
+
+def test_time_needs_a_quiet_machine_to_itself():
+    assert turn([job("t", "time")]).grants == [("t", "big", [])]
+    assert "in use" in turn([running(job("r"), "big"), job("t", "time", since=990)]).why["t"]
+    busy = {"big": seen(card={"busy": 100, "free": 2, "total": 16}), "small": seen(4, card=None)}
+    assert "graphics card is busy" in turn([job("t", "time")], measured=busy).why["t"]
+    t = turn([running(job("t", "time"), "big"), job("n", on=["big"])])
+    assert not t.grants
+
+
+def test_a_build_waits_a_moment_for_the_machine_with_its_earlier_build():
+    s = settings("[machines.one]\ncores = 8\n[machines.two]\ncores = 8\n")
+    measured = {"one": seen(8), "two": seen(8)}
+    build = job("b", "build", checkout="here:/x", since=990)
+    busy = running(job("r", asked={"cores": 6}), "one", s)
+    assert "one has its earlier build" in turn([busy, build], s, measured, sticky={"here:/x": "one"}).why["b"]
+    assert turn([busy, {**build, "since": NOW - 90}], s, measured, sticky={"here:/x": "one"}).grants == [("b", "two", [])]
+
+
+def test_devices_are_for_one_job_at_a_time_and_take_no_machine():
+    a, b = job("a", "", asked={"needs": ["printer"]}), job("b", "", since=1, asked={"needs": ["printer"]})
+    t = turn([a, b])
+    assert t.grants == [("a", "", ["printer-one"])] and t.why == {"b": "waits for printer"}
+    held = {**a, "status": "held", "devices": ["printer-one"]}
+    assert not turn([held, b]).grants
+    assert turn([held, {**b, "using": "a"}]).grants == [("b", "", ["printer-one"])]
+    assert turn([job("n", "", on_devices=["printer-one"])]).grants == [("n", "", ["printer-one"])]
+
+
+@pytest.mark.parametrize(("measured", "why"), [
+    (seen(at=NOW - 500), "not checked yet"), (seen(up=False), "does not answer"), (seen(mem_free=5), "too little free memory"),
+    (seen(disk_free=3), "too little free disk"),
+])  # fmt: skip
+def test_reasons(measured: dict, why: str):
+    assert why in turn([job("a", "build")], measured={"big": measured, "small": seen(4)}).why["a"]
+
+
+def test_what_can_never_be_is_said_at_once():
+    s = settings()
+    assert "has the label 'windows'" in impossible(job("a", asked={"needs": ["windows"]}), s)
+    assert "use --on printer-one" in impossible(job("a", asked={"needs": ["printer-one"]}), s)
+    assert "no machine or device called 'huge'" in impossible(job("a", on=["huge"]), s)
+    assert impossible(job("a", "build", on=["small"]), s) == "no machine can do this: small takes no build jobs"
+    assert impossible(job("a", "build"), s) == ""
+
+
+def test_kinds_can_differ_per_machine():
+    s = settings("[machines.big]\ncores = 16\n[machines.big.kinds.build]\ncores = 10\nmem = '24G'\n")
+    part = running_part(job("a", "build"), "big", [], s, seen(), NOW)
+    assert (part["cores"], part["mem"]) == (10, 24)
+    assert running_part(job("a", "build", asked={"cores": 2}), "big", [], s, seen(), NOW)["cores"] == 2

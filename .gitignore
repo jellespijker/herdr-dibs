@@ -1,0 +1,12 @@
+# The brief names real machines and logins: it never goes into a commit.
+/BRIEF.md
+/local/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+build/
+dist/
+mods/*/*.d.ts
+mods/*/jsconfig.json

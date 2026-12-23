@@ -1,0 +1,254 @@
+"""Real `dibs` processes on made-up machines."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from conftest import DIBS, SETTINGS, Farm
+
+
+def names(state: dict, which: str) -> list[str]:
+    return [j["label"] for j in state[which]]
+
+
+def alive(pid: int) -> bool:
+    try:
+        return "Z" not in Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1][:3]
+    except FileNotFoundError:
+        return False
+
+
+def pid_in(path: Path) -> int:
+    end = time.time() + 15
+    while time.time() < end:
+        if path.exists() and path.read_text().strip():
+            return int(path.read_text())
+        time.sleep(0.05)
+    raise AssertionError(f"{path} did not appear")
+
+
+def gone(pid: int, seconds: float = 12) -> bool:
+    end = time.time() + seconds
+    while time.time() < end:
+        if not alive(pid):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_output_input_and_exit_code_stay_as_they_are(farm: Farm):
+    p = subprocess.run([*DIBS, "run", "--kind", "node", "--", "sh", "-c", "cat; echo err >&2; exit 7"], env=farm.env,
+                       input="in\n", capture_output=True, text=True, timeout=30)  # fmt: skip
+    assert (p.returncode, p.stdout, p.stderr) == (7, "in\n", "err\n")
+
+
+def test_the_job_knows_its_place(farm: Farm):
+    r = farm.dibs("run", "--kind", "browser", "--", "sh", "-c", 'echo "$DIBS_MACHINE $DIBS_HOST $DIBS_CORES"')
+    assert r.stdout == "big me@big 3\n"
+    r = farm.dibs("run", "--needs", "printer", "--", "sh", "-c", 'echo "$DIBS_DEVICE $DIBS_DEVICE_ADDRESS [$DIBS_MACHINE]"')
+    assert r.stdout == "printer-one 192.0.2.7 []\n"
+
+
+def test_unknown_commands_and_signals(farm: Farm):
+    assert farm.dibs("run", "--", "no-such-command").returncode == 127
+    assert farm.dibs("run", "--", "sh", "-c", "kill -9 $$").returncode == 137
+
+
+def test_a_third_browser_waits_until_one_is_done(farm: Farm):
+    go = farm.tmp / "go"
+    wait = f"while [ ! -e {go} ]; do sleep 0.1; done"
+    for n in "ab":
+        farm.start("run", "--kind", "browser", "--label", n, "--", "sh", "-c", wait)
+    farm.until(lambda s: len(s["running"]) == 2)
+    third = farm.start("run", "--kind", "browser", "--label", "c", "--", "echo", "third")
+    state = farm.until(lambda s: names(s, "waiting") == ["c"])
+    assert state["running"][0]["machine"] == "big"
+    go.touch()
+    out, err = third.communicate(timeout=20)
+    assert out == "third\n" and third.returncode == 0
+    assert farm.until(lambda s: not s["running"])["waiting"] == []
+
+
+def test_waiting_says_who_holds_the_machines(farm: Farm):
+    farm.start("run", "--kind", "time", "--label", "long", "--project", "game", "--", "sleep", "30")
+    farm.until(lambda s: s["running"])
+    r = farm.dibs("run", "--on", "big", "--wait", "1s", "--full-code", "9", "--", "true")
+    assert r.returncode == 9
+    assert "number 1 of 1 in line; big: in use. Now: big: game (long)" in r.stderr and "no place after" in r.stderr
+    assert farm.status()["failures"][0]["what"] == "no place in time"
+
+
+@pytest.mark.parametrize("sig", [signal.SIGKILL, signal.SIGTERM])
+def test_a_killed_job_ends_with_all_it_started_and_gives_its_place_back(farm: Farm, sig: int):
+    pid = farm.tmp / "pid"
+    p = farm.start("run", "--on", "big", "--", "sh", "-c", f"setsid sleep 60 & echo $! > {pid}; wait")
+    left = pid_in(pid)
+    assert farm.status()["running"]
+    os.kill(p.pid, sig)
+    assert gone(left)
+    state = farm.until(lambda s: not s["running"])
+    assert state["failures"][0]["what"] == "killed"
+    if sig == signal.SIGTERM:
+        assert p.wait(10) == 143
+
+
+def test_inside_a_job_it_goes_straight_through(farm: Farm):
+    r = farm.dibs("run", "--kind", "time", "--", *DIBS, "run", "--kind", "time", "--", "echo", "inner")
+    assert (r.returncode, r.stdout) == (0, "inner\n")
+    r = farm.dibs("run", "--kind", "node", "--", *DIBS, "run", "--needs", "printer", "--", "echo", "inner")
+    assert r.returncode == 64 and "did not ask for a device" in r.stderr
+
+
+def test_an_unreachable_machine_is_replaced_by_another_unless_named(farm: Farm):
+    script = '[ "$DIBS_MACHINE" = small ] && echo ok || exit 75'
+    r = farm.dibs("run", "--", "sh", "-c", script)
+    assert (r.returncode, r.stdout) == (0, "ok\n") and "big could not be reached" in r.stderr
+    assert farm.dibs("run", "--on", "small", "--", "sh", "-c", "exit 75").returncode == 75
+
+
+def test_when_every_machine_is_unreachable_the_script_hears_75(farm: Farm):
+    assert farm.dibs("run", "--", "sh", "-c", "exit 75").returncode == 75
+
+
+def test_a_silent_machine_is_skipped(farm: Farm):
+    (farm.tmp / "down-me@big").touch()
+    assert farm.dibs("run", "--", "sh", "-c", "echo $DIBS_MACHINE").stdout == "small\n"
+    assert [m["up"] for m in farm.status()["machines"]] == [False, True]
+
+
+def test_without_a_home_machines_run_and_devices_refuse(farm: Farm):
+    away = {"DIBS_HOME": "me@home"}
+    assert farm.dibs("run", "--", "sh", "-c", "echo $DIBS_MACHINE", env=away).stdout == "big\n"
+    (farm.tmp / "down-me@home").touch()
+    r = farm.dibs("run", "--kind", "node", "--needs", "nvidia", "--", "sh", "-c", 'echo "[$DIBS_MACHINE]"; exit 4', env=away)
+    assert (r.returncode, r.stdout) == (4, "[]\n") and "running without a place" in r.stderr
+    r = farm.dibs("run", "--needs", "printer", "--", "echo", "flash", env=away)
+    assert (r.returncode, r.stdout) == (69, "") and "Not started" in r.stderr
+    r = farm.dibs("run", "--needs", "printer", "--even-if-offline", "--", "echo", "flash", env=away)
+    assert (r.returncode, r.stdout) == (0, "flash\n")
+    assert farm.dibs("status", env=away).returncode == 69
+
+
+def test_a_computer_that_never_heard_from_its_home_treats_every_label_as_a_device(farm: Farm):
+    (farm.tmp / "down-me@home").touch()
+    assert farm.dibs("run", "--needs", "printer", "--", "true", env={"DIBS_HOME": "me@home"}).returncode == 69
+
+
+def test_a_lost_connection_is_made_again_and_the_place_is_kept(farm: Farm):
+    p = farm.start("run", "--kind", "node", "--label", "long", "--", "sleep", "4")
+    farm.until(lambda s: s["running"])
+    children = Path(f"/proc/{p.pid}/task/{p.pid}/children").read_text().split()
+    home = [c for c in children if b"_home" in Path(f"/proc/{c}/cmdline").read_bytes()]
+    assert len(home) == 1
+
+    def session() -> str:
+        return next(iter(json.loads((farm.tmp / "state" / "state.json").read_text())["jobs"].values()))["session"]
+
+    before = session()
+    os.kill(int(home[0]), signal.SIGKILL)
+    end = time.time() + 5
+    while session() == before and time.time() < end:
+        time.sleep(0.1)
+    assert session() != before and farm.status()["running"][0]["lost"] is False
+    assert p.wait(15) == 0
+    assert farm.status()["running"] == [] and farm.status()["failures"] == []
+
+
+def test_a_hold_outlives_its_command(farm: Farm):
+    r = farm.dibs("hold", "--needs", "printer", "--for", "1h", "--label", "print")
+    hold = r.stdout.strip()
+    assert r.returncode == 0 and len(hold) == 12
+    assert farm.dibs("run", "--needs", "printer", "--wait", "1s", "--", "true").returncode == 76
+    assert farm.dibs("run", "--needs", "printer", "--hold", hold[:6], "--", "echo", "mine").stdout == "mine\n"
+    assert farm.dibs("release", "printer-one").returncode == 0
+    assert farm.dibs("run", "--needs", "printer", "--wait", "1s", "--", "echo", "free").stdout == "free\n"
+    farm.dibs("hold", "--needs", "printer", "--for", "1s")
+    assert farm.dibs("run", "--needs", "printer", "--", "echo", "after").stdout == "after\n"
+    assert farm.dibs("hold", "--on", "big", "--for", "1h").returncode == 64
+
+
+def test_off_on_front_and_end(farm: Farm):
+    assert farm.dibs("off", "big", "small").returncode == 0
+    for n in "ab":
+        farm.start("run", "--label", n, "--", "sleep", "30")
+        farm.until(lambda s, n=n: n in names(s, "waiting"))
+    second = farm.status()["waiting"][1]
+    assert farm.dibs("front", second["id"]).returncode == 0
+    state = farm.status()
+    assert names(state, "waiting") == ["b", "a"]
+    assert farm.dibs("on", "small").returncode == 0
+    farm.until(lambda s: names(s, "running") == ["b"])
+    assert farm.dibs("end", second["id"][:5]).returncode == 0
+    farm.until(lambda s: names(s, "running") == ["a"])
+    assert farm.started[-1] and farm.dibs("end", "zzz").returncode == 64
+    state = farm.status()
+    assert state["new_failures"] == 1
+    farm.dibs("seen")
+    assert farm.status()["new_failures"] == 0
+
+
+def test_a_project_brings_its_own_kinds(farm: Farm, tmp_path: Path):
+    repo = tmp_path / "slicer"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    text = '[kinds.slicer]\nbase = "build"\ncores = 8\n[kinds.big-slicer]\nbase = "slicer"\ncores = 12\n'
+    (repo / ".herdr-dibs.toml").write_text(text)
+    r = farm.dibs("run", "--kind", "big-slicer", "--", "sh", "-c", "echo $DIBS_CORES", cwd=repo)
+    assert r.stdout == "12\n"
+    assert "unknown kind 'paint'" in farm.dibs("run", "--kind", "paint", "--", "true", cwd=repo).stderr
+    (repo / ".herdr-dibs.toml").write_text('[kinds.slicer]\non = "big"\n')
+    r = farm.dibs("run", "--kind", "slicer", "--", "echo", "no", cwd=repo)
+    assert (r.returncode, r.stdout) == (64, "") and "never in this file" in r.stderr
+
+
+def test_folders_can_share_one_turn(farm: Farm, tmp_path: Path):
+    (tmp_path / "part-two").mkdir()
+    farm.start("run", "--", "sleep", "20", cwd=tmp_path / "part-two")
+    assert farm.until(lambda s: s["running"])["running"][0]["project"] == "grouped"
+
+
+def test_measures_no_more_than_needed(farm: Farm):
+    for _ in range(4):
+        assert farm.dibs("run", "--", "true").returncode == 0
+    assert sorted((farm.tmp / "probes").read_text().split()) == ["me@big", "me@small"]
+
+
+def test_on_here(farm: Farm):
+    farm.settings(SETTINGS + f'\n[machines.mine]\nssh = "me@mine"\nhostname = "{os.uname().nodename}"\ncores = 64\n')
+    r = farm.dibs("run", "--on", "here", "--wait", "1s", "--mem", "0", "--", "sh", "-c", 'echo "$DIBS_MACHINE [$DIBS_HOST]"')
+    assert r.stdout == "mine []\n" or "mine: busy" in r.stderr
+    farm.settings(SETTINGS)
+    r = farm.dibs("run", "--on", "here", "--", "echo", "just here")
+    assert (r.returncode, r.stdout) == (0, "just here\n") and "not one of the shared machines" in r.stderr
+
+
+def test_many_at_once_all_get_their_turn(farm: Farm):
+    jobs = [farm.start("run", "--kind", "build", "--project", f"p{n % 3}", "--", "sh", "-c", f"echo {n}") for n in range(12)]
+    assert sorted(int(j.communicate(timeout=60)[0]) for j in jobs) == list(range(12))
+    assert farm.status()["running"] == farm.status()["waiting"] == []
+
+
+def test_a_place_is_reclaimed_when_its_computer_is_gone(farm: Farm):
+    """Both `dibs` and its guard vanish, as when a laptop is switched off: after a while the next job gets the place,
+    and first ends what is left on the machine."""
+    pid = farm.tmp / "pid"
+    p = farm.start("run", "--on", "small", "--", "sh", "-c", f"setsid sleep 60 & echo $! > {pid}; wait")
+    left = pid_in(pid)
+    guard = subprocess.run(["pgrep", "-f", f"dibs-guard .*{farm.status()['running'][0]['id']}"], capture_output=True, text=True)
+    for target in [*map(int, guard.stdout.split()), p.pid]:
+        os.kill(target, signal.SIGKILL)
+    farm.until(lambda s: s["running"] and s["running"][0]["lost"])
+    path = farm.tmp / "state" / "state.json"
+    state = json.loads(path.read_text())
+    next(iter(state["jobs"].values()))["lost"] -= 200
+    path.write_text(json.dumps(state))
+    assert alive(left)
+    assert farm.dibs("run", "--on", "small", "--", "echo", "next").stdout == "next\n"
+    assert gone(left, 3)
+    assert farm.status()["failures"][0]["what"] == "connection lost"

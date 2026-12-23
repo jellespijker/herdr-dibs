@@ -1,0 +1,248 @@
+"""Whose turn it is. Pure: gets everything it needs and changes nothing outside its result."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .model import DEFAULTS, KINDS
+from .settings import Settings
+
+FRESH = 120.0  # a measurement older than this is not trusted
+LARGE_AFTER = 300.0  # after this wait a job gets a machine kept free for it
+STICKY_FOR = 60.0  # how long a build waits for the machine with its earlier build
+
+
+@dataclass
+class Turn:
+    grants: list[tuple[str, str, list[str]]] = field(default_factory=list)  # job, machine, devices
+    line: list[str] = field(default_factory=list)  # waiting jobs in order
+    why: dict[str, str] = field(default_factory=dict)  # what a waiting job waits for
+    kept: dict[str, str] = field(default_factory=dict)  # machine -> job it is kept free for
+
+
+def requirements(job: dict, settings: Settings, machine: str = "") -> dict:
+    """What the job needs, on this machine if one is given. The most specific word wins."""
+    base, kind = job["base"], job["kind"]
+    req = {**DEFAULTS, **KINDS.get(base, {}), **settings.kinds.get(base, {}), **job.get("file", {})}
+    if kind != base:
+        req |= settings.kinds.get(kind, {})
+    if machine:
+        own = settings.machines[machine]["kinds"]
+        req |= own.get(base, {}) | (own.get(kind, {}) if kind != base else {})
+    return req | job.get("asked", {})
+
+
+def split_needs(req: dict, settings: Settings) -> tuple[list[str], list[str]]:
+    """Labels that a device has, and labels that the machine must have."""
+    on_devices = {label for d in settings.devices.values() for label in d["labels"]}
+    return [n for n in req["needs"] if n in on_devices], [n for n in req["needs"] if n not in on_devices]
+
+
+def free_devices(job: dict, wanted: list[str], jobs: dict, settings: Settings, off: set[str]) -> list[str] | None:
+    taken = {d for i, j in jobs.items() if j["status"] != "waiting"
+             and not (job.get("using") and i.startswith(job["using"])) for d in j["devices"]}
+    chosen = list(job["on_devices"])
+    if taken.intersection(chosen) or off.intersection(chosen):
+        return None
+    for label in wanted:
+        if any(label in settings.devices[name]["labels"] for name in chosen):
+            continue
+        for name, d in settings.devices.items():
+            if label in d["labels"] and name not in taken and name not in off:
+                chosen.append(name)
+                break
+        else:
+            return None
+    return chosen
+
+
+def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings: Settings, now: float) -> tuple[str, float]:
+    """("", score) when the job fits on this machine now, else (reason, 0). `there`: the jobs that run on it."""
+    m = settings.machines[name]
+    req = requirements(job, settings, name)
+    _, labels = split_needs(req, settings)
+    if any(label not in m["labels"] for label in labels):
+        return "it lacks a label", 0.0
+    if job["base"] in m["never"] or job["kind"] in m["never"]:
+        return f"no {job['kind']} jobs there", 0.0
+    if name in job.get("tried", []):
+        return "the script could not reach it", 0.0
+    if not measured or now - measured["at"] > FRESH:
+        return "not checked yet", 0.0
+    if not measured["up"]:
+        return "it does not answer", 0.0
+    total = m["cores"] or measured["cores"]
+    room = total - m["keep"]
+    cores = room if req["cores"] == "all" else req["cores"]
+    if cores > room:
+        return "too small", 0.0
+    if req["card"] and not measured.get("card"):
+        return "no graphics card", 0.0
+    if req["mem"] > (m.get("mem") or measured["mem_total"]):
+        return "too little memory", 0.0
+    if any(j["alone"] for j in there) or (req["alone"] and there):
+        return "in use", 0.0
+    if m["jobs"] and len(there) >= m["jobs"]:
+        return "in use", 0.0
+    for kind in {job["base"], job["kind"]}:
+        most = m["max"].get(kind)
+        if most is not None and sum(kind in (j["base"], j["kind"]) for j in there) >= most:
+            return f"has its {most} {kind} job{'s' * (most != 1)}", 0.0
+    booked = sum(j["cores"] for j in there)
+    other = measured["other"]
+    if req["alone"]:
+        if other > max(1.0, total * 0.25):
+            return "busy with other work", 0.0
+        if measured.get("card") and measured["card"]["busy"] > m["quiet_card"]:
+            return "its graphics card is busy with other work", 0.0
+    elif cores > total - booked - max(m["keep"], other) and not (cores == room and not there and other <= max(1.0, total * 0.25)):
+        # A job for the whole machine starts beside a little other work; it would wait for ever otherwise.
+        return "in use" if there else "busy with other work", 0.0
+    newer = [j for j in there if j["started"] > measured["at"]]
+    if req["mem"] > measured["mem_free"] - sum(j["mem"] for j in newer):
+        return "too little free memory", 0.0
+    if req["disk"] > measured["disk_free"]:
+        return "too little free disk", 0.0
+    if req["vram"] and req["vram"] > measured["card"]["free"] - sum(j["vram"] for j in newer):
+        return "too little free graphics memory", 0.0
+    return "", (booked + other + cores) / total + m["avoid"]
+
+
+def in_order(waiting: list[dict], used: dict[str, float]) -> list[dict]:
+    """The line: moved to the front first, then by turns, the project that used least recently first."""
+    front = sorted((j for j in waiting if j.get("front")), key=lambda j: j["front"])
+    rest: dict[str, list[dict]] = {}
+    for j in sorted((j for j in waiting if not j.get("front")), key=lambda j: j["since"]):
+        rest.setdefault(j["project"], []).append(j)
+    last = dict(used)
+    turn = max([0.0, *used.values()])
+    order = front
+    while rest:
+        project = min(rest, key=lambda p: (last.get(p, 0.0), rest[p][0]["since"]))
+        order.append(rest[project].pop(0))
+        turn += 1
+        last[project] = turn
+        if not rest[project]:
+            del rest[project]
+    return order
+
+
+def candidates(job: dict, settings: Settings, off: list[str]) -> list[str]:
+    return [n for n in settings.machines if n not in off and (not job["on"] or n in job["on"])]
+
+
+def being_measured(measured: dict | None, now: float) -> bool:
+    """Just asked, and nothing known: a moment's patience gives every machine a fair chance."""
+    return bool(measured) and now - measured["at"] > FRESH and now - measured.get("asked", 0) < 1.2
+
+
+def wants_machine(job: dict, settings: Settings) -> bool:
+    """A job that only needs a device runs where it starts and takes no machine."""
+    if job["kind"] or job["on"] or set(job.get("asked", {})) - {"needs", "wait", "overdue"}:
+        return True
+    devices, labels = split_needs(requirements(job, settings), settings)
+    return bool(labels) or not (devices or job["on_devices"])
+
+
+def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict], used: dict[str, float],
+             sticky: dict[str, str], off: list[str], now: float) -> Turn:  # fmt: skip
+    turn = Turn()
+    jobs = {i: dict(j) for i, j in jobs.items()}
+    order = in_order([j for j in jobs.values() if j["status"] == "waiting"], used)
+    turn.line = [j["id"] for j in order]
+
+    def there(name: str) -> list[dict]:
+        return [j for j in jobs.values() if j["status"] == "running" and j["machine"] == name]
+
+    # A job that has waited long gets one machine that only our own jobs keep from it.
+    for job in sorted(order, key=lambda j: (not j.get("front"), j["since"])):
+        if now - job["since"] < LARGE_AFTER or not wants_machine(job, settings):
+            continue
+        could = [n for n in candidates(job, settings, off) if n not in turn.kept
+                 and fit(job, n, there(n), measured.get(n), settings, now)[0]
+                 and not fit(job, n, [], measured.get(n), settings, now)[0]]  # fmt: skip
+        fits_now = any(not fit(job, n, there(n), measured.get(n), settings, now)[0]
+                       for n in candidates(job, settings, off) if n not in turn.kept)  # fmt: skip
+        if could and not fits_now:
+            turn.kept[min(could, key=lambda n: (n != job.get("kept"), len(there(n)), sum(j["cores"] for j in there(n))))] = job["id"]
+
+    for job in order:
+        req = requirements(job, settings)
+        wanted, _ = split_needs(req, settings)
+        devices = free_devices(job, wanted, jobs, settings, set(off))
+        if devices is None:
+            turn.why[job["id"]] = f"waits for {' and '.join(job['on_devices'] or wanted)}"
+            continue
+        machine = ""
+        if wants_machine(job, settings):
+            if any(being_measured(measured.get(n), now) for n in candidates(job, settings, off)):
+                turn.why[job["id"]] = "the machines are being measured"
+                continue
+            best: tuple[float, str] | None = None
+            why = {}
+            for name in candidates(job, settings, off):
+                if turn.kept.get(name, job["id"]) != job["id"]:
+                    why[name] = "kept free for a job that waited longer"
+                    continue
+                reason, score = fit(job, name, there(name), measured.get(name), settings, now)
+                if reason:
+                    why[name] = reason
+                elif best is None or score < best[0]:
+                    best = (score, name)
+            home = sticky.get(job.get("checkout", "")) if req["sticky"] else None
+            if best and home in why and home != best[1] and now - job["since"] < STICKY_FOR \
+                    and not fit(job, home, [], measured.get(home), settings, now)[0]:  # fmt: skip
+                turn.why[job["id"]] = f"{home} has its earlier build and may be free soon"
+                continue
+            if not best:
+                turn.why[job["id"]] = "; ".join(f"{n}: {r}" for n, r in why.items()) or "no machine is in use for this"
+                continue
+            machine = best[1]
+        turn.grants.append((job["id"], machine, devices))
+        jobs[job["id"]] |= running_part(job, machine, devices, settings, measured.get(machine), now)
+    granted = {g[0] for g in turn.grants}
+    turn.line = [i for i in turn.line if i not in granted]
+    return turn
+
+
+def running_part(job: dict, machine: str, devices: list[str], settings: Settings, measured: dict | None, now: float) -> dict:
+    """The fields a job gets with its place."""
+    req = requirements(job, settings, machine)
+    cores = req["cores"]
+    if machine and cores == "all":
+        m = settings.machines[machine]
+        cores = (m["cores"] or (measured or {}).get("cores", 1)) - m["keep"]
+    return {
+        "status": "running", "machine": machine, "devices": devices, "started": now,
+        "cores": cores if machine else 0, "mem": req["mem"] if machine else 0.0, "vram": req["vram"] if machine else 0.0,
+        "alone": bool(req["alone"] and machine), "overdue": req["overdue"],
+    }  # fmt: skip
+
+
+def impossible(job: dict, settings: Settings) -> str:
+    """Why no machine or device of this person can ever do this job, or ""."""
+    req = requirements(job, settings)
+    known = {x for r in [*settings.machines.values(), *settings.devices.values()] for x in r["labels"]}
+    for need in req["needs"]:
+        if need not in known:
+            named = need in settings.machines or need in settings.devices
+            hint = f"; {need} is a name, so use --on {need}, and only on the command line" if named else ""
+            return f"none of your machines or devices has the label {need!r}{hint}"
+    for name in [*job["on"], *job["on_devices"]]:
+        if name not in settings.machines and name not in settings.devices:
+            return f"you have no machine or device called {name!r}"
+    if not wants_machine(job, settings):
+        return ""
+    why = []
+    for name in candidates(job, settings, []):
+        m, r = settings.machines[name], requirements(job, settings, name)
+        labels = split_needs(r, settings)[1]
+        if any(x not in m["labels"] for x in labels):
+            why.append(f"{name} lacks {', '.join(x for x in labels if x not in m['labels'])}")
+        elif job["base"] in m["never"] or job["kind"] in m["never"]:
+            why.append(f"{name} takes no {job['kind']} jobs")
+        elif m["cores"] and r["cores"] != "all" and r["cores"] > m["cores"] - m["keep"]:
+            why.append(f"{name} has {m['cores'] - m['keep']} cores to give")
+        else:
+            return ""
+    return "no machine can do this: " + ("; ".join(why) or "you have none in your settings")
