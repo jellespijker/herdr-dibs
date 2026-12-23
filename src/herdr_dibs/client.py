@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import queue
+import random
+import re
 import secrets
 import signal
 import socket
@@ -21,6 +23,9 @@ from .settings import home_name, remember_devices
 
 HOME_PROGRAM = "~/.local/share/herdr-dibs/dibs.pyz"
 OFFLINE = "offline"
+
+
+REFUSED = re.compile("reset by|closed by|kex_exchange|Permission denied|Broken pipe")
 
 
 class NoHome(Exception):
@@ -96,9 +101,26 @@ class Home:
             self.process.kill()
 
 
+def connect(inbox: queue.Queue | None = None, patience: float = 30.0) -> Home:
+    """A home that is there but refuses us gets another try: sshd shuts a computer out for a while after a failed login,
+    and drops connections when many start at once. A home that is really away is not waited for."""
+    until, pause, told = time.monotonic() + patience, 1.0, False
+    while True:
+        try:
+            return Home(inbox)
+        except NoHome as err:
+            pause = min(pause * 2, 8.0) * random.uniform(0.7, 1.3)  # many of us may be waiting; do not come back together
+            if not REFUSED.search(str(err)) or time.monotonic() + pause > until:
+                raise
+            if not told and patience > 10:
+                say(f"the home refuses the connection for now ({err}); trying again for {patience:.0f} s")
+            told = True
+            time.sleep(pause)
+
+
 def ask(**message: object) -> dict:
     """One question to the home. Raises NoHome or DibsError."""
-    home = Home()
+    home = connect(patience=10)
     try:
         home.send(**{"from": socket.gethostname()}, **message)
         kind, event = home.inbox.get(timeout=20)
@@ -225,7 +247,7 @@ class Run:
             if signal.getsignal(sig) != signal.SIG_IGN:  # nohup and background shells ignore some on purpose
                 signal.signal(sig, lambda number, _frame: self.inbox.put(("signal", number)))
         try:
-            self.home = Home(self.inbox)
+            self.home = connect(self.inbox)
         except NoHome as err:
             return self.offline(err)
         self.home.send(op="submit", job=self.job)

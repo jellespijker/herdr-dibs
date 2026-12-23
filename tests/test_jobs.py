@@ -117,6 +117,19 @@ def test_when_every_machine_is_unreachable_the_script_hears_75(farm: Farm):
     assert farm.dibs("run", "--", "sh", "-c", "exit 75").returncode == 75
 
 
+def test_a_machine_that_failed_once_gets_another_try(farm: Farm):
+    script = f'[ -e {farm.tmp}/once ] && echo "$DIBS_MACHINE" && exit; touch {farm.tmp}/once; exit 75'
+    farm.settings(SETTINGS.replace("[devices", "[machines.off]\nssh = \"me@off\"\nnever = [\"browser\"]\n\n[devices", 1))
+    r = farm.dibs("run", "--kind", "browser", "--", "sh", "-c", script)  # only "big" can do this
+    assert (r.returncode, r.stdout) == (0, "big\n") and "big could not be reached" in r.stderr
+
+
+def test_a_home_that_refuses_once_is_asked_again(farm: Farm):
+    (farm.tmp / "refuse-me@home").touch()
+    r = farm.dibs("run", "--", "sh", "-c", "echo $DIBS_MACHINE", env={"DIBS_HOME": "me@home"})
+    assert r.stdout in ("big\n", "small\n") and "refuses the connection for now (Connection reset" in r.stderr
+
+
 def test_a_silent_machine_is_skipped(farm: Farm):
     (farm.tmp / "down-me@big").touch()
     assert farm.dibs("run", "--", "sh", "-c", "echo $DIBS_MACHINE").stdout == "small\n"

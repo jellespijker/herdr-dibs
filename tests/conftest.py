@@ -17,6 +17,7 @@ DIBS = [sys.executable, str(ROOT / "bin" / "dibs")]
 FAKE_SSH = """#!/bin/sh
 if [ "$1" = -l ]; then host=$2@$3; shift 3; cd || exit 255; else host=$1; shift; fi  # rsync says: ssh -l me big
 [ -e "{tmp}/down-$host" ] && exit 255
+if [ -e "{tmp}/refuse-$host" ]; then rm "{tmp}/refuse-$host"; echo "Connection reset by 192.0.2.1 port 22" >&2; exit 255; fi
 case "$*" in
   *_home*) exec {python} {dibs} _home ;;
 esac
@@ -74,6 +75,7 @@ class Farm:
         drop = {"DIBS_JOB", "DIBS_HOME", "DIBS_PROJECT"}
         self.env = {k: v for k, v in os.environ.items() if k not in drop} | {
             "DIBS_SSH": str(ssh), "DIBS_STATE": str(tmp / "state"), "DIBS_CONFIG": str(tmp / "config"),
+            "DIBS_AGAIN_AFTER": "0.5",
         }  # fmt: skip
         self.started: list[subprocess.Popen] = []
 

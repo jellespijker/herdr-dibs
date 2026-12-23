@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 
 from .model import DEFAULTS, KINDS
@@ -9,6 +10,8 @@ from .settings import Settings
 
 FRESH = 120.0  # a measurement older than this is not trusted
 LARGE_AFTER = 300.0  # after this wait a job gets a machine kept free for it
+TRIES = 2  # how often a job tries a machine that its script cannot reach
+AGAIN_AFTER = float(os.environ.get("DIBS_AGAIN_AFTER", 45))  # seconds between those; tests shorten it
 STICKY_FOR = 60.0  # how long a build waits for the machine with its earlier build
 
 
@@ -70,8 +73,12 @@ def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings
         return "it lacks a label", 0.0
     if refuses(m, job):
         return f"no {job['kind']} jobs there", 0.0
-    if name in job.get("tried", []):
-        return "the script could not reach it", 0.0
+    if name in job.get("tried", ()):
+        tried = job["tried"][name] if isinstance(job["tried"], dict) else [TRIES, now]  # a list: from an older home process
+        if tried[0] >= TRIES:
+            return "the script could not reach it", 0.0
+        if now - tried[1] < AGAIN_AFTER:
+            return "the script could not reach it; it gets one more try soon", 0.0
     if not measured or now - measured["at"] > FRESH:
         return "not checked yet", 0.0
     if not measured["up"]:

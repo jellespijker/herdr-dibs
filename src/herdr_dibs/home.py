@@ -17,7 +17,7 @@ from pathlib import Path
 from . import PROTOCOL, __version__
 from .advice import advise
 from .model import EXIT_FULL, EXIT_USAGE, GRACE, KINDS, DibsError, clock
-from .schedule import candidates, impossible, requirements, running_part, schedule, wants_machine
+from .schedule import AGAIN_AFTER, TRIES, candidates, impossible, requirements, running_part, schedule, wants_machine
 from .settings import Settings, state_dir
 
 PROBE_EVERY = 30.0
@@ -411,11 +411,12 @@ class Connection:
             elif op == "again":  # the script could not reach its machine: back in line, with its first arrival time
                 name = job["machine"]
                 if name in state["machines"]:
-                    state["machines"][name] |= {"up": False, "at": now}
-                tried = [*job.get("tried", []), name]
+                    state["machines"][name] |= {"up": False, "at": now - PROBE_EVERY, "asked": 0}  # look again at once
+                earlier = job["tried"] if isinstance(job.get("tried"), dict) else {}
+                tried = {**earlier, name: [earlier.get(name, [0])[0] + 1, now]}
                 job |= {"status": "waiting", "machine": "", "devices": [], "started": None, "tried": tried}
-                job["deadline"] = max(job["deadline"], now + 60)
-                if not set(candidates(job, settings, state["off"])) - set(tried):
+                job["deadline"] = max(job["deadline"], now + 2 * AGAIN_AFTER)
+                if all(tried.get(n, [0])[0] >= TRIES for n in candidates(job, settings, state["off"])):
                     self.send(ev="full", text="none of the machines could be reached", code=EXIT_FULL)
                     leave(self.store, state, job, "no machine could be reached", now, EXIT_FULL)
                     return True
