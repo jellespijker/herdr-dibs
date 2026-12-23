@@ -20,14 +20,18 @@ its own place (it contains `dibs run`), just run the script.
 
 | Kind | For | Takes |
 |---|---|---|
-| `node` | rules, bots, simulations, unit tests | 1 core; say more with `--cores 8` or `--cores all` |
+| `node` | rules, bots, simulations, unit tests | 1 core; **say how many processes it starts**: `--cores 4`, or `--cores all` |
 | `build` | compiling | 6 cores; goes back to the machine with the earlier build |
-| `browser` | headless browsers, screenshots | 3 cores and a graphics card |
+| `browser` | headless browsers, screenshots | 3 cores (or what the person set) and a graphics card |
 | `ai` | a ComfyUI or Ollama batch | the graphics card, one batch at a time |
 | `time` | measuring frame rates or speed | a whole quiet machine with a graphics card |
-| `play` | a play test on a handheld, as a player has it | the whole handheld, while nobody plays on it; finds it by itself |
+| `play` | a play test or frame rates on a handheld, as a player has it | the whole handheld, while nobody plays on it; finds it by itself |
 
 Light work (reading files, git, a test of a second or two) needs no place.
+
+**Frame rates**: when the game is meant for a handheld, measure there with `play`; it is the real thing and leaves the large
+machines to others. Otherwise use `time`. Compare only numbers of the same machine. Put all measurements of one round in
+**one job**: every `time` job needs a whole empty machine, and ten of them empty it for a long while.
 
 ## Where it runs
 
@@ -91,14 +95,20 @@ dibs advice --json   # the same for a script
 
 - Give the same work the same short `--label` every time, on every machine: "rules", "touch, level 3". Machines are compared
   on equal labels only. Put no dates, counters or random seeds in it, and give other work another label.
-- Start independent tests as separate jobs at the same time; they spread over the machines, and the line keeps it fair. For 40
-  seeds: 40 jobs with one label, each with its own output folder. Put pieces of less than about 20 seconds together in one job
-  of a fixed size ("rules, 10 seeds"), and give a long row of jobs a longer `--wait`.
+- An equal label also makes your job start sooner: `dibs` then knows how long it takes, and lets a short job use a machine that
+  is kept free for a large one. "other" or a cut-off command as a label does not help.
+- Start independent tests as separate jobs; they spread over the machines, and the line keeps it fair. Give each its own output
+  folder. Put pieces of less than about 20 seconds together in one job of a fixed size ("rules, 10 seeds").
+- Keep at most about 10 of your jobs in line and start the next when one ends: waiting commands use memory on this computer.
+  Give a long row a longer `--wait`.
+- **No line of your own behind this one.** Take old locks, slot files and "at most N runs" loops out of a script that runs under
+  `dibs` (when `DIBS_JOB` is set). Otherwise your job holds a place while it stands still.
 - Before and after a change: run both with `--kind time` and the same `--on NAME`, or both in one job. Label them apart.
 - "Speed not known yet (1 of 3 the same)" means that one piece of the same work ran on several machines, and three are needed.
   Do not guess from it, and do not run jobs only to fill the table.
 - `advice` covers all projects. If your kind uses other cores than it gets, first check that your script uses `$DIBS_CORES`; then
-  set the amount in the project's `.herdr-dibs.toml`, or use `--cores` for one job. Machines and their limits are the person's:
+  set the amount in the project's `.herdr-dibs.toml`, or use `--cores` for one job. Asking 1 core and using 4 slows down
+  everybody on that machine. Machines and their limits are the person's:
   tell them what `advice` says about those.
 - A `time` or `play` job is not measured while it runs, so that nothing disturbs it. Only its duration is kept.
 
@@ -116,13 +126,13 @@ Reading a device's status or logs needs no place.
 ## Waiting and exit codes
 
 - `dibs` says on stderr every 30 seconds where the job is in line and who holds the machines. That is not a hang.
-- It gives up after 15 minutes in line (30 for `time` and `play`); `--wait 1h` changes that, and limits only the waiting. Your
+- It gives up after 15 minutes in line (30 for `time` and `play`); `--wait 1h` changes that (at least 10 seconds), and limits only the waiting. Your
   shell tool may stop sooner, and a stopped `dibs run` loses its place. So run it in the background.
 
 | Exit code | Means | Do |
 |---|---|---|
 | 76 | no place in time; nothing ran | later, or with a longer `--wait` |
-| 75 | no machine could be reached | look at `dibs status`; tell the person |
+| 75 | no machine could be reached, after two tries each | look at `dibs status`; tell the person |
 | 69 | the home cannot be reached and the job needs a device; nothing ran | tell the person |
 | 137, 143 | the job was killed: ended by the person, or out of memory | look at `dibs status` first; it is no test result |
 | any other | the command's own | |
