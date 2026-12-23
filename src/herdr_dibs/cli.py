@@ -62,6 +62,10 @@ def parser() -> argparse.ArgumentParser:
         sub.add_parser(name, help=text).add_argument("id")
     sub.add_parser("seen", help="mark the failures as seen")
 
+    tell = sub.add_parser("advice", help="what the finished jobs say about where work runs best")
+    tell.add_argument("--json", action="store_true")
+    tell.add_argument("--days", type=float, default=30.0, help="how far back to look (30)")
+
     add = sub.add_parser("add", help="add a machine to your settings (run this on the home)")
     add.add_argument("ssh", help="its ssh name")
     add.add_argument("--name", default="", help="what to call it")
@@ -128,6 +132,12 @@ def cmd_hold(args: argparse.Namespace) -> int:
 def cmd_status(args: argparse.Namespace) -> int:
     state = client.status(look=not args.no_look)
     print(json.dumps(state) if args.json else view.text(state))
+    return 0
+
+
+def cmd_advice(args: argparse.Namespace) -> int:
+    found = client.ask(op="advice", days=args.days)
+    print(json.dumps(found) if args.json else view.advice(found))
     return 0
 
 
@@ -215,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         from . import home
 
         return home.main()
-    commands = {"run": cmd_run, "hold": cmd_hold, "status": cmd_status, "add": cmd_add, "doctor": cmd_doctor}
+    commands = {"run": cmd_run, "hold": cmd_hold, "status": cmd_status, "advice": cmd_advice, "add": cmd_add, "doctor": cmd_doctor}
     try:
         if args.op == "_guard":
             return client.guard(args.job, args.host)

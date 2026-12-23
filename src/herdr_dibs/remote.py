@@ -30,6 +30,30 @@ else
     break
   done
 fi
+# What each job there uses: its processor seconds so far and its memory now. A browser wipes the environment of its
+# helpers, so a process without a job of its own counts with its parent.
+{
+  for e in $(grep -slzE '^DIBS_JOB=[0-9a-f]{12}$' /proc/[0-9]*/environ 2>/dev/null); do
+    p=${e%/environ}
+    echo "J ${p#/proc/} $(tr '\0' '\n' < "$e" | sed -n 's/^DIBS_JOB=//p')"
+  done 2>/dev/null
+  cat /proc/[0-9]*/stat 2>/dev/null
+} | awk -v tick="$(getconf CLK_TCK)" '
+  $1 == "J" && NF == 3 { job[$2] = $3; some = 1; next }
+  !some { exit }
+  { pid = $1; if (!sub(/^.*\) /, "")) next; up[pid] = $2; cpu[pid] = $12 + $13 + $14 + $15 }
+  END {
+    for (pid in up) {
+      at = pid
+      for (n = 0; n < 40 && at > 1 && !(at in job); n++) at = up[at]
+      if (!(at in job)) continue
+      id = job[at]; time[id] += cpu[pid]
+      file = "/proc/" pid "/smaps_rollup"
+      while ((getline line < file) > 0) if (line ~ /^Pss:/) { split(line, w); mem[id] += w[2] }
+      close(file)
+    }
+    for (id in time) print "job", id, time[id] / tick, mem[id] + 0
+  }' 2>/dev/null
 """
 
 # A job is recognised by DIBS_JOB=<id> in the environment of its processes, never by name.
@@ -95,6 +119,11 @@ def parse_probe(text: str | None) -> dict | None:
         out["card"] = {"busy": busy, "free": round(free / 1024, 1), "total": round(whole / 1024, 1)}
     except (KeyError, ValueError):
         pass
+    out["jobs"] = {}
+    for line in (text or "").splitlines():
+        words = line.split()
+        if len(words) == 4 and words[0] == "job":
+            out["jobs"][words[1]] = [float(words[2]), round(int(words[3]) / 1048576, 2)]
     return out
 
 

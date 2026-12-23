@@ -58,3 +58,28 @@ def text(state: dict) -> str:
             at = time.strftime("%a %H:%M", time.localtime(e["at"]))
             out.append(f"  {at}  {e['project']}{label}: {e['what']}{code}{' on ' + e['machine'] if e['machine'] else ''}")
     return "\n".join(out)
+
+
+def advice(a: dict) -> str:
+    if not a["jobs"]:
+        return "Nothing measured yet. Every job that runs through dibs is measured by itself; look again later."
+    out = [f"From {a['jobs']} jobs in the last {a['days']:g} days."]
+    out += ["", "Suggestions:", *(f"  - {s}" for s in a["suggestions"])] if a["suggestions"] else ["", "No suggestions yet."]
+    for kind, k in a["kinds"].items():
+        used = k["used"]
+        uses = f"; {used['jobs']} measured: up to {used['cores']:g} of {used['given']:g} cores, {used['mem']:g} GB" if used else ""
+        out.append(f"\n{kind}, {k['jobs']} jobs{uses}")
+        for name, m in sorted(k["machines"].items(), key=lambda x: (x[1]["pieces"] < a["enough"], x[1]["times"] or 0)):
+            if m["pieces"] >= a["enough"]:
+                speed = "fastest" if m["times"] == 1 else f"{m['times']:g} times as long"
+                speed += f" ({m['pieces']} the same)"
+            else:
+                speed = f"speed not known yet ({m['pieces']} of {a['enough']} the same)"
+            wait = f", waited {clock(m['waited'])}" if m["waited"] is not None else ""
+            out.append(f"  {name:<16} {speed}; {m['jobs']} jobs, {clock(m['hours'] * 3600)} in all{wait}")
+    if a["same"]:
+        out.append("\nThe same job on different machines:")
+        for w in a["same"]:
+            on = sorted(w["machines"].items(), key=lambda x: x[1]["secs"])
+            out.append(f"  {w['project']} ({w['label']}): " + ", ".join(f"{n} {clock(m['secs'])}" for n, m in on))
+    return "\n".join(out)

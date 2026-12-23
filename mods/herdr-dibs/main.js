@@ -26,8 +26,17 @@ export default class Dibs extends View {
     this.sure = null; // the job whose End was pressed once
     this.busy = false;
     if (checking()) return;
+    this.advice = null;
     if (this.row) this.refresh(cx);
-    else this.dibs(cx, "seen"); // looking at the window is what clears the red
+    else {
+      this.dibs(cx, "seen"); // looking at the window is what clears the red
+      cx.spawn(async (cx) => {
+        const r = await exec("dibs", ["advice", "--json"], { timeout: 25000 }).catch(() => null);
+        if (r?.code !== 0) return;
+        this.advice = JSON.parse(r.stdout);
+        cx.notify();
+      });
+    }
     cx.timer.every(this.row ? EVERY.row : EVERY.window, (cx) => {
       if (window()?.visible !== false) this.refresh(cx);
     });
@@ -170,6 +179,10 @@ export default class Dibs extends View {
           this.end(t, j),
         ]))
         .child(div().text_size(11.5).text_color(t.dim).truncate().child(j.why))))
+      .when(this.advice?.jobs > 0, (e) => e
+        .child(this.heading(t, "Where work runs best", `${this.advice.jobs} jobs measured`))
+        .children((this.advice.suggestions.length ? this.advice.suggestions : ["No suggestions yet: too little of the same work was done twice."])
+          .map((text) => div().pb(4).text_size(12).text_color(t.muted).child(text))))
       .child(this.heading(t, `Went wrong lately: ${trouble.length || "nothing"}`)).children(trouble.map(ended))
       .when(own.length > 0, (e) => e.child(this.heading(t, `Ended with an error of their own: ${own.length}`)).children(own.map(ended)));
     return root.child(bar).child(body);

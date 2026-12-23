@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from . import PROTOCOL, __version__
+from .advice import advise
 from .model import EXIT_FULL, EXIT_USAGE, GRACE, KINDS, DibsError, clock
 from .schedule import candidates, impossible, requirements, running_part, schedule, wants_machine
 from .settings import Settings, state_dir
@@ -22,6 +23,8 @@ from .settings import Settings, state_dir
 PROBE_EVERY = 30.0
 SILENT = 60.0  # a client that says nothing this long is gone
 KEEP_EVENTS = 200
+KEEP_DAYS = 90  # of the history
+WATCH_EVERY = 30.0  # seconds between two looks at what running jobs use
 EMPTY: dict = {"jobs": {}, "machines": {}, "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "seen": 0.0}
 
 
@@ -56,6 +59,32 @@ class Store:
             state = {}
         return {**json.loads(json.dumps(EMPTY)), **state}
 
+    # The history: one line for each job that ran, for `dibs advice`. Never the command, only the label.
+
+    @property
+    def past(self) -> Path:
+        return self.folder / "history.jsonl"
+
+    def remember(self, row: dict) -> None:
+        """Only while the lock is held."""
+        with open(self.past, "a") as f:
+            f.write(json.dumps(row) + "\n")
+        if self.past.stat().st_size > 8_000_000:
+            tmp = self.past.with_suffix(".new")
+            tmp.write_text("".join(json.dumps(r) + "\n" for r in self.history(KEEP_DAYS)[-20000:]))
+            os.replace(tmp, self.past)
+
+    def history(self, days: float) -> list[dict]:
+        rows = []
+        since = time.time() - days * 86400
+        with contextlib.suppress(FileNotFoundError):
+            for line in self.past.read_text().splitlines():
+                with contextlib.suppress(ValueError):  # a line cut short by a full disk
+                    row = json.loads(line)
+                    if row["at"] >= since:
+                        rows.append(row)
+        return rows
+
     def stamp(self) -> int:
         try:
             return self.path.stat().st_mtime_ns
@@ -88,6 +117,16 @@ def event(state: dict, job: dict, what: str, now: float, code: int | None = None
 
 def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int | None = None) -> None:
     event(state, job, what, now, code)
+    if job["status"] == "running" and job["machine"]:
+        if not store.past.exists():
+            for e in state["events"][:-1]:
+                if e["machine"]:
+                    store.remember(e)
+        used = job.get("used")
+        store.remember(state["events"][-1] | {
+            "waited": round(job["started"] - job["since"], 1), "pinned": len(job.get("on", [])) == 1, "cores": job["cores"],
+            "used": {"cores": round(used["cpu"] / used["secs"], 2), "mem": used["mem"]} if used else None,
+        })  # fmt: skip
     del state["jobs"][job["id"]]
     if job.get("session"):
         (store.folder / "alive" / job["session"]).unlink(missing_ok=True)
@@ -133,6 +172,11 @@ def note_probe(state: dict, results: dict, settings: Settings, now: float) -> No
         if seen is None:
             state["machines"][name] = {**old, "at": now, "up": False, "asked": 0}
             continue
+        for job_id, (cpu, mem) in seen.pop("jobs", {}).items():
+            job = state["jobs"].get(job_id)
+            if job and job["status"] == "running" and job["machine"] == name and now - job["started"] >= 5:
+                old_used = job.get("used", {"cpu": 0, "mem": 0})
+                job["used"] = {"cpu": max(cpu, old_used["cpu"]), "mem": max(mem, old_used["mem"]), "secs": now - job["started"]}
         ours = sum(j["cores"] for j in state["jobs"].values()
                    if j["status"] == "running" and j["machine"] == name and now - j["started"] > 5)  # fmt: skip
         state["machines"][name] = {**seen, "at": now, "up": True, "asked": 0, "other": round(max(0.0, seen["busy"] - ours), 1)}
@@ -141,7 +185,10 @@ def note_probe(state: dict, results: dict, settings: Settings, now: float) -> No
 def due(state: dict, names: list[str], now: float, age: float = PROBE_EVERY) -> list[str]:
     """Machines to measure now; remembers who was asked, so that two clients do not both do it."""
     out = []
+    quiet = {j["machine"] for j in state["jobs"].values() if j["status"] == "running" and j.get("alone")}
     for name in names:
+        if name in quiet:
+            continue  # a measurement runs there: do not disturb it
         m = state["machines"].setdefault(name, {"at": 0, "up": False, "asked": 0})
         if now - m["at"] >= age and now - m.get("asked", 0) >= 12:
             m["asked"] = now
@@ -293,12 +340,16 @@ class Connection:
                     self.grant(state, settings, job)
                     if job["status"] == "held":
                         return
+                elif job["machine"] and now - job["started"] >= 8:  # soon a first time, so that short jobs are measured too
+                    self.ask(state, settings, job, due(state, [job["machine"]], now, WATCH_EVERY if job.get("used") else 5))
             stamp = self.store.stamp()
 
     def ask_probe(self, state: dict, settings: Settings, job: dict, now: float) -> None:
         if not wants_machine(job, settings):
             return
-        names = due(state, candidates(job, settings, state["off"]), now)
+        self.ask(state, settings, job, due(state, candidates(job, settings, state["off"]), now))
+
+    def ask(self, state: dict, settings: Settings, job: dict, names: list[str]) -> None:
         if names:
             hosts = {n: ssh_name(settings, state, n, job["from"]) for n in names}
             self.send(ev="probe", machines=hosts)
@@ -363,6 +414,8 @@ class Connection:
 
 def answer(store: Store, message: dict) -> dict:
     op, now, settings = message["op"], time.time(), Settings.load()
+    if op == "advice":
+        return {"ev": "advice", **advise(store.history(message["days"]), message["days"])}
     with store.open() as state:
         jobs = state["jobs"]
         if op == "finish":

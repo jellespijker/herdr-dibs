@@ -36,6 +36,10 @@ _Avoid_: Type, profile, class
 The body of work a **Job** belongs to. Turns are shared equally between projects, whatever their size.
 _Avoid_: Client, tenant, owner
 
+**Same work**:
+**Jobs** with the same **Project**, **Kind** and label. Only these are compared between **Machines**.
+_Avoid_: Benchmark, test case
+
 ### Whose turn it is
 
 **Place**:
@@ -57,3 +61,13 @@ _Avoid_: Server, master, coordinator
 **Overdue**:
 Said of a **Job** that has held its **Place** longer than its **Kind** normally takes. It is shown, never ended automatically.
 _Avoid_: Expired, stale, timed out
+
+### What is learned
+
+**History**:
+What is kept of every **Job** that ran: how long it took and waited, and what it used. Never its command.
+_Avoid_: Log, telemetry, metrics
+
+**Suggestion**:
+What the **History** says about where a **Kind** of **Job** runs best, or how much it needs. It changes nothing by itself.
+_Avoid_: Rule, optimisation

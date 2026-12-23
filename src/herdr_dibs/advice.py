@@ -1,0 +1,117 @@
+"""What the finished jobs say about where work runs best. Pure: rows in, figures and suggestions out.
+
+Machines are compared only on the same work: jobs with the same project, kind and label that ended well."""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from statistics import median
+
+from .model import clock
+
+ENOUGH = 3  # the same work on both machines, this many different pieces, before a speed is called known
+SAMPLES = 5  # measured jobs before an amount is suggested
+SLOWER = 1.25  # a smaller difference is not worth a suggestion
+SHORT = 3.0  # seconds; such jobs measure the copying, not the machine
+
+
+def speeds(rows: list[dict]) -> dict[str, dict]:
+    """Per machine how long it takes for the same work, 1.0 being the fastest, and over how many pieces of work."""
+    times: dict[tuple, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        if r["label"] and r["secs"] >= SHORT:
+            times[r["project"], r["label"]][r["machine"]].append(math.log(r["secs"]))
+    work = [{m: median(t) for m, t in per.items()} for per in times.values() if len(per) > 1]
+    # Machines that share no work, not even through a third one, cannot be compared: keep the largest group.
+    groups: list[set[str]] = []
+    for w in work:
+        joined = set(w).union(*(g for g in groups if g & set(w)))
+        groups = [g for g in groups if not g & set(w)] + [joined]
+    if not groups:
+        return {}
+    group = max(groups, key=lambda g: (sum(set(w) <= g for w in work), len(g)))
+    work = [w for w in work if set(w) <= group]
+    factor = dict.fromkeys(group, 0.0)
+    for _ in range(50):  # time = the work's own size x the machine's factor; solved by turns
+        sizes = [sum(t - factor[m] for m, t in w.items()) / len(w) for w in work]
+        factor = {
+            m: sum(w[m] - s for w, s in zip(work, sizes, strict=True) if m in w) / sum(m in w for w in work) for m in group
+        }  # fmt: skip
+    known = {m: sum(m in w for w in work) for m in group}
+    best = min((factor[m] for m in group if known[m] >= ENOUGH), default=min(factor.values()))
+    return {m: {"times": round(math.exp(factor[m] - best), 2), "pieces": known[m]} for m in group}
+
+
+def high(values: list[float]) -> float:
+    """What nine of ten jobs stay under."""
+    return sorted(values)[math.ceil(0.9 * len(values)) - 1]
+
+
+def usage(rows: list[dict]) -> dict | None:
+    seen = [r for r in rows if r.get("used")]
+    if not seen:
+        return None
+    return {
+        "jobs": len(seen), "given": round(median(r["cores"] for r in seen), 1), "cores": round(high([r["used"]["cores"] for r in seen]), 1),
+        "mem": round(high([r["used"]["mem"] for r in seen]), 1),
+    }  # fmt: skip
+
+
+def same_work(rows: list[dict]) -> list[dict]:
+    """The same job on several machines, the most time-consuming first."""
+    per: dict[tuple, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        if r["label"] and r["secs"] >= SHORT:
+            per[r["project"], r["kind"], r["label"]][r["machine"]].append(r["secs"])
+    out = [
+        {"project": p, "kind": k, "label": x, "machines": {m: {"secs": round(median(t), 1), "jobs": len(t)} for m, t in on.items()}}
+        for (p, k, x), on in per.items() if len(on) > 1
+    ]  # fmt: skip
+    return sorted(out, key=lambda w: -sum(m["secs"] * m["jobs"] for m in w["machines"].values()))[:12]
+
+
+def suggestions(kind: str, about: dict) -> list[str]:
+    out = []
+    sure = {m: f for m, f in about["speeds"].items() if f["pieces"] >= ENOUGH}
+    if len(sure) > 1:
+        fast = min(sure, key=lambda m: sure[m]["times"])
+        far = sorted((f["times"], m) for m, f in sure.items() if f["times"] >= SLOWER)
+        slow = [f"{m} takes {times:g} times as long" for times, m in far]
+        if slow:
+            out.append(f"{kind} jobs run fastest on {fast}; {', '.join(slow)}")
+    used = about["used"]
+    if used and used["jobs"] >= SAMPLES and kind not in ("time", "play"):
+        fit = max(1, math.ceil(used["cores"] - 0.2))
+        if fit < used["given"]:
+            out.append(f"{kind} jobs get {used['given']:g} cores and use {used['cores']:g}: cores = {fit} lets more run at once")
+        elif used["cores"] > used["given"] * SLOWER:
+            text = f"{kind} jobs get {used['given']:g} cores and use {used['cores']:g}"
+            out.append(f"{text}: give cores = {fit}, or they slow each other down")
+    pinned = [r for r in about["rows"] if r.get("pinned") and r.get("waited", 0) >= 60]
+    if len(pinned) >= ENOUGH:
+        total = clock(sum(r["waited"] for r in pinned))
+        names = ", ".join(sorted({r["machine"] for r in pinned}))
+        out.append(f"{len(pinned)} {kind} jobs asked for one machine by name ({names}) and waited {total} for it together")
+    return out
+
+
+def advise(rows: list[dict], days: float) -> dict:
+    ran = [r for r in rows if r["machine"]]
+    well = [r for r in ran if r["code"] == 0]
+    kinds, tips = {}, []
+    for kind in sorted({r["kind"] or "node" for r in ran}, key=lambda k: -sum((r["kind"] or "node") == k for r in ran)):
+        mine = [r for r in ran if (r["kind"] or "node") == kind]
+        good = [r for r in well if (r["kind"] or "node") == kind]
+        about = {"rows": mine, "speeds": speeds(good), "used": usage(mine)}
+        tips += suggestions(kind, about)
+        machines = {}
+        for name in sorted({r["machine"] for r in mine}):
+            there = [r for r in mine if r["machine"] == name]
+            waits = [r["waited"] for r in there if "waited" in r]
+            machines[name] = {
+                "jobs": len(there), "hours": round(sum(r["secs"] for r in there) / 3600, 2),
+                "waited": round(sum(waits) / len(waits)) if waits else None, **about["speeds"].get(name, {"times": None, "pieces": 0}),
+            }  # fmt: skip
+        kinds[kind] = {"jobs": len(mine), "used": about["used"], "machines": machines}
+    return {"days": days, "jobs": len(ran), "kinds": kinds, "same": same_work(well), "suggestions": tips, "enough": ENOUGH}

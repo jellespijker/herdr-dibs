@@ -1,6 +1,6 @@
 ---
 name: herdr-dibs
-description: Take turns on shared computers and devices with `dibs`. Use BEFORE starting anything heavy or shared - a build, a test suite, a headless browser, a simulation, a frame-rate measurement, a ComfyUI or Ollama batch, or anything that uses a printer or other device - on this computer or over ssh, whenever `dibs` is installed. Also use it to see which machines are busy, who is waiting, or why a job waits.
+description: Take turns on shared computers and devices with `dibs`. Use BEFORE starting anything heavy or shared - a build, a test suite, a headless browser, a simulation, a frame-rate measurement, a ComfyUI or Ollama batch, or anything that uses a printer or other device - on this computer or over ssh, whenever `dibs` is installed. Also use it to see which machines are busy, who is waiting, why a job waits, or which machine is fastest for a job.
 ---
 
 # dibs: whose turn is it?
@@ -35,8 +35,29 @@ no place.
 - `dibs` does not copy files or log in anywhere. It picks a machine and tells the command: `$DIBS_MACHINE` (name),
   `$DIBS_HOST` (ssh name; empty when it is this computer), `$DIBS_CORES`. The script does the copying and the ssh.
 - A plain command such as `make` runs on this computer, so say `--on here`.
-- `--on NAME` picks a machine, for before-and-after measurements that need the same one. Use it on the command line only.
-- In the ssh command, pass the job on, so that it can be ended there: `ssh "$DIBS_HOST" "export DIBS_JOB=$DIBS_JOB; ..."`.
+- Let `dibs` choose. `--on NAME` is only for before-and-after measurements that need the same machine, and for work that
+  only one machine can do; a job that names a machine waits for it while others stand free. Use it on the command line only.
+- In the ssh command, pass the job on: `ssh "$DIBS_HOST" "export DIBS_JOB=$DIBS_JOB; ..."`. Only then can `dibs` end it there
+  and measure what it uses.
+- Start no more parallel work than `$DIBS_CORES`: `make -j"$DIBS_CORES"`, as many browser pages or workers.
+- A script that cannot reach its machine must exit 75; `dibs` then tries another one. Use 75 for nothing else.
+
+## Which machine is best for it
+
+Every job is measured by itself: how long it took and waited, and which cores and memory it used.
+
+```sh
+dibs advice          # where work runs fastest, which kinds get too many or too few cores, who waits for one machine
+dibs advice --json   # the same for a script
+```
+
+- Give the same work the same short `--label` every time, on every machine: "rules", "touch, level 3". Machines are compared
+  on equal labels only. Put no dates, counters or random seeds in it, and give other work another label.
+- One job, one piece of work. Ten tests in one job cannot be compared or spread; ten jobs can run on several machines.
+- "Speed not known yet" means too few comparisons. Do not guess from it, and do not run jobs only to fill the table.
+- If `advice` says that a kind uses fewer or more cores than it gets, set `cores` for it in the project's `.herdr-dibs.toml`, or
+  use `--cores` for one job. Tell the person when it concerns a machine's own settings; those are theirs.
+- A `time` or `play` job is not measured while it runs, so that nothing disturbs it. Only its duration is kept.
 
 ## Leave nothing behind
 

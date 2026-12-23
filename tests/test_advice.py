@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+
+from conftest import Farm
+from herdr_dibs.advice import advise
+from herdr_dibs.remote import parse_probe
+
+
+def row(label: str, machine: str, secs: float, kind: str = "node", **more: object) -> dict:
+    return {"project": "p", "label": label, "kind": kind, "machine": machine, "secs": secs, "code": 0, "cores": 3, "waited": 0, **more}
+
+
+def test_machines_are_compared_on_the_same_work_only():
+    # "slow" got the short jobs, so its average is lower; on the same work it needs twice the time.
+    rows = [row(x, "fast", size) for x, size in (("a", 100), ("b", 300), ("c", 50))]
+    rows += [row(x, "slow", size * 2) for x, size in (("a", 100), ("b", 300), ("c", 50))]
+    rows += [row(f"only-{n}", "slow", 4) for n in range(20)] + [row("a", "slow", 1, code=1)]
+    a = advise(rows, 30)
+    machines = a["kinds"]["node"]["machines"]
+    assert (machines["fast"]["times"], machines["slow"]["times"], machines["slow"]["pieces"]) == (1.0, 2.0, 3)
+    assert any("fastest on fast" in s and "slow takes 2 times" in s for s in a["suggestions"])
+    assert len(a["same"]) == 3
+
+
+def test_too_little_is_not_a_speed():
+    a = advise([row("a", "one", 10), row("a", "two", 30), row("b", "one", 10), row("b", "two", 30)], 30)
+    assert a["suggestions"] == [] and a["kinds"]["node"]["machines"]["two"]["pieces"] == 2
+    assert advise([], 30)["jobs"] == 0
+
+
+def test_through_a_third_machine():
+    rows = [row(f"x{n}", m, 10 * f) for n in range(3) for m, f in (("a", 1), ("b", 2))]
+    rows += [row(f"y{n}", m, 10 * f) for n in range(3) for m, f in (("b", 2), ("c", 3))]
+    machines = advise(rows, 30)["kinds"]["node"]["machines"]
+    assert [machines[m]["times"] for m in "abc"] == [1.0, 2.0, 3.0]
+
+
+def test_cores_and_waiting():
+    rows = [row("a", "one", 10, "browser", used={"cores": 0.9, "mem": 1.0}, pinned=True, waited=100) for _ in range(5)]
+    tips = advise(rows, 30)["suggestions"]
+    assert any("cores = 1 " in t for t in tips) and any("waited 8:20" in t for t in tips)
+    rows = [row("a", "one", 10, "browser", used={"cores": 5.5, "mem": 1.0}) for _ in range(5)]
+    assert any("give cores = 6" in t for t in advise(rows, 30)["suggestions"])
+
+
+def test_a_probe_with_jobs():
+    text = "hostname h\ncores 4\ncpu 0 0 50 100\nmem_total 1048576\nmem_free 1048576\ndisk_free 1048576 2097152\n"
+    assert parse_probe(text + "job 0123456789ab 12.5 2097152\n")["jobs"] == {"0123456789ab": [12.5, 2.0]}
+
+
+def test_every_job_is_measured_by_itself(farm: Farm):
+    p = farm.start("run", "--on", "big", "--label", "work", "--", "sleep", "13")
+    job = farm.until(lambda s: s["running"])["running"][0]["id"]
+    with open(farm.tmp / "probe-me@big", "a") as f:
+        f.write(f"job {job} 13.5 1048576\n")
+    assert p.wait(20) == 0
+    farm.dibs("run", "--", "true")
+    text = farm.dibs("advice").stdout
+    assert "From 2 jobs" in text and "1 measured" in text and "1 GB" in text
+    row = [r for r in (farm.tmp / "state/history.jsonl").read_text().splitlines() if '"work"' in r]
+    assert len(row) == 1 and '"used": {' in row[0] and "sleep" not in row[0]
+
+
+def test_a_measurement_is_left_in_peace(farm: Farm):
+    farm.start("run", "--kind", "time", "--on", "big", "--", "sleep", "30")
+    farm.until(lambda s: s["running"])
+    probes = farm.tmp / "probes"
+    before = probes.read_text().count("me@big")
+    state = farm.tmp / "state/state.json"
+    state.write_text(state.read_text().replace('"at": ', '"at": 1, "was": ', 1))
+    farm.dibs("status")
+    time.sleep(1)
+    assert probes.read_text().count("me@big") == before
+
+
+def test_the_probe_sees_a_real_job():
+    from herdr_dibs.remote import PROBE
+
+    env = {"DIBS_JOB": "0123456789ab", "PATH": "/usr/bin:/bin"}
+    busy = subprocess.Popen(["sh", "-c", "env -i sh -c 'while :; do :; done'; true"], env=env, start_new_session=True)
+    try:  # the work is done by a child that has lost its environment
+        time.sleep(1)
+        found = parse_probe(subprocess.run(["sh", "-s"], input=PROBE, capture_output=True, text=True).stdout)["jobs"]
+    finally:
+        os.killpg(busy.pid, 9)
+        busy.wait()
+    cpu, mem = found["0123456789ab"]
+    assert cpu > 0.3 and mem >= 0
