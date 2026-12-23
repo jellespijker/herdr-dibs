@@ -22,7 +22,10 @@ if command -v nvidia-smi >/dev/null 2>&1; then
 else
   for d in /sys/class/drm/card*/device; do
     [ -r "$d/gpu_busy_percent" ] && [ -r "$d/mem_info_vram_total" ] || continue
-    echo "$(cat "$d/gpu_busy_percent") $(cat "$d/mem_info_vram_total") $(cat "$d/mem_info_vram_used")" |
+    # A menu makes short bursts, so take the middle of seven. A game started by Steam means that somebody plays.
+    busy=$(for _ in 1 2 3 4 5 6 7; do cat "$d/gpu_busy_percent"; sleep 0.1; done | sort -n | sed -n 4p)
+    pgrep -f '[r]eaper SteamLaunch' >/dev/null 2>&1 && busy=100
+    echo "$busy $(cat "$d/mem_info_vram_total") $(cat "$d/mem_info_vram_used")" |
       awk '{print "card", $1, ($2-$3)/1048576, $2/1048576}'
     break
   done
