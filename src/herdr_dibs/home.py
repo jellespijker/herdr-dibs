@@ -24,9 +24,10 @@ KEEP_TIMES = 500  # kinds of work whose duration is remembered
 PROBE_EVERY = 30.0
 SILENT = 60.0  # a client that says nothing this long is gone
 KEEP_EVENTS = 200
+BACK_WITHIN = 600.0  # who comes back so soon after "no place in time" goes on with the time it has waited
 KEEP_DAYS = 90  # of the history
 WATCH_EVERY = 30.0  # seconds between two looks at what running jobs use
-EMPTY: dict = {"jobs": {}, "machines": {}, "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "seen": 0.0}
+EMPTY: dict = {"jobs": {}, "machines": {}, "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "waited": [], "seen": 0.0}
 
 
 class Store:
@@ -123,6 +124,22 @@ def event(state: dict, job: dict, what: str, now: float, code: int | None = None
         **{k: job[k] for k in ("id", "project", "label", "kind", "machine", "devices", "from")},
     })  # fmt: skip
     del state["events"][:-KEEP_EVENTS]
+
+
+def same_job(job: dict) -> str:
+    return f"{work(job)}\t{job.get('checkout', '')}" if work(job) else ""
+
+
+def waited_before(state: dict, job: dict, now: float) -> float:
+    """Many scripts try again after "no place in time". Without this they would start at the end of the line each time,
+    and in a line longer than their wait never get a turn. Counts once, and not the time between."""
+    state["waited"] = [w for w in state["waited"] if now - w["at"] <= BACK_WITHIN]
+    mine = [w for w in state["waited"] if same_job(job) and w["job"] == same_job(job)]
+    if not mine:
+        return 0.0
+    longest = max(mine, key=lambda w: w["secs"])
+    state["waited"].remove(longest)
+    return longest["secs"]
 
 
 def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int | None = None) -> None:
@@ -306,6 +323,7 @@ class Connection:
                 job["urgent"] = {"why": job["urgent"][:100], "at": now}
             wait = requirements(job, settings)["wait"]
             job["deadline"] = now + max(wait, 10.0)  # time to measure the machines at least once
+            job["since"] = now - waited_before(state, job, now)
             alive = self.store.take_alive(job["session"])
             state["jobs"][job["id"]] = job
         words = {*settings.devices, *(x for d in settings.devices.values() for x in d["labels"])}
@@ -363,7 +381,11 @@ class Connection:
                 if job["status"] == "waiting":
                     if now >= job["deadline"]:
                         text = f"no place after {clock(now - job['since'])}: {turn.why.get(job_id, 'others were first')}"
+                        if same_job(job):
+                            text += f". Start it again within {BACK_WITHIN / 60:.0f} minutes and it keeps the time it has waited"
                         self.send(ev="full", text=text, code=EXIT_FULL)
+                        if same_job(job):
+                            state["waited"].append({"job": same_job(job), "secs": now - job["since"], "at": now})
                         leave(self.store, state, job, "no place in time", now, EXIT_FULL)
                         return
                     self.ask_probe(state, settings, job, now)

@@ -398,3 +398,29 @@ def test_durations_are_remembered(farm: Farm):
     (farm.tmp / "state" / "state.json").write_text(json.dumps(state))
     farm.dibs("run", "--project", "p", "--label", "same", "--", "true")
     assert len(json.loads((farm.tmp / "state" / "state.json").read_text())["times"]["p\t\tsame"]) == 3
+
+
+def test_who_got_no_place_in_time_goes_on_with_the_time_it_waited(farm: Farm):
+    farm.start("run", "--on", "big", "--cores", "all", "--label", "long", "--", "sleep", "60")
+    farm.until(lambda s: names(s, "running") == ["long"])
+    again = ("run", "--on", "big", "--wait", "10s", "--label", "mine", "--", "true")
+    first = farm.dibs(*again)
+    assert first.returncode == 76 and "Start it again within 10 minutes" in first.stderr
+    farm.start(*again)
+    farm.start("run", "--on", "big", "--label", "other", "--", "true")
+    farm.start(*again)  # a second one of the same work: the time counts only once
+    state = farm.until(lambda s: len(s["waiting"]) == 3)
+    waits = sorted((j["label"], j["secs"] >= 10) for j in state["waiting"])
+    assert waits == [("mine", False), ("mine", True), ("other", False)]
+    assert state["waiting"][0]["label"] == "mine" and 19 <= state["waiting"][0]["wait"] <= 22
+
+
+def test_the_time_waited_counts_only_for_a_while_and_only_from_the_same_folder():
+    from herdr_dibs.home import waited_before
+
+    job = {"project": "p", "kind": "node", "label": "l", "checkout": "here:/a"}
+    old = {"job": "p\tnode\tl\there:/a", "secs": 900.0, "at": 1000.0}
+    assert waited_before({"waited": [old]}, job, 1500.0) == 900
+    assert waited_before({"waited": [old]}, job, 1700.0) == 0
+    assert waited_before({"waited": [old]}, {**job, "checkout": "here:/b"}, 1500.0) == 0
+    assert waited_before({"waited": [{**old, "job": ""}]}, {**job, "label": ""}, 1500.0) == 0

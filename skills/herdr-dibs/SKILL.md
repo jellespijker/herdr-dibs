@@ -131,7 +131,7 @@ Reading a device's status or logs needs no place.
 
 | Exit code | Means | Do |
 |---|---|---|
-| 76 | no place in time; nothing ran | later, or with a longer `--wait` |
+| 76 | no place in time; nothing ran | still needed? Start it again within 10 minutes, or with a longer `--wait`. Else drop it |
 | 75 | no machine could be reached, after two tries each | look at `dibs status`; tell the person |
 | 69 | the home cannot be reached and the job needs a device; nothing ran | tell the person |
 | 137, 143 | the job was killed: ended by the person, or out of memory | look at `dibs status` first; it is no test result |
@@ -152,8 +152,12 @@ and as "kept free for a job that waited longer" at the jobs that wait for it. On
 - While it is emptied for a job that needs all of it (`time`, `--cores all`), only a job that is known to be done in time may
   still start: that takes three earlier runs with the same label. Once empty it goes to that job, and to nobody else.
 
-So you start sooner with a small honest `--cores`, a steady label and no `--on`. Starting the same job again does not help: it
-loses the time it has waited.
+So you start sooner with a small honest `--cores`, a steady label and no `--on`.
+
+**After "no place in time"** (exit 76) the same job, with the same label and from the same folder, keeps the time it has waited when
+you start it again within 10 minutes. Stopping a waiting job yourself loses that time, so do not do it to start afresh. In a long
+line, ask for a long `--wait` instead of a loop of tries. And first ask whether you still need the job: when the code
+has changed since, or a newer job tests the same, stop the old one, so that the line gets shorter for all.
 
 ## Urgent jobs
 
