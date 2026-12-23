@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIBS = [sys.executable, str(ROOT / "bin" / "dibs")]
 
 FAKE_SSH = """#!/bin/sh
-host=$1; shift
+if [ "$1" = -l ]; then host=$2@$3; shift 3; cd || exit 255; else host=$1; shift; fi  # rsync says: ssh -l me big
 [ -e "{tmp}/down-$host" ] && exit 255
 case "$*" in
   *_home*) exec {python} {dibs} _home ;;

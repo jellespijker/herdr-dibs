@@ -11,7 +11,7 @@ from pathlib import Path
 from .model import KINDS, LABEL, NAME, DibsError, amounts
 
 PROJECT_FILE = ".herdr-dibs.toml"
-MACHINE_KEYS = {"ssh", "hostname", "cores", "keep", "mem", "vram", "labels", "max", "never", "only", "jobs", "avoid",
+MACHINE_KEYS = {"ssh", "hostname", "cores", "keep", "mem", "vram", "labels", "max", "never", "only", "jobs", "avoid", "by_request",
                 "quiet_card", "kinds"}  # fmt: skip
 
 
@@ -78,7 +78,7 @@ class Settings:
             sizes = {k: v for k, v in amounts({k: m[k] for k in ("mem", "vram") if k in m}, where).items()}
             self.machines[name] = {
                 "ssh": "", "hostname": "", "cores": 0, "keep": 0, "max": {}, "never": [], "only": [], "jobs": 0,
-                "avoid": 0.0, "quiet_card": 25, **m, **sizes, "labels": _labels(m.get("labels", []), where),
+                "avoid": 0.0, "quiet_card": 25, "by_request": False, **m, **sizes, "labels": _labels(m.get("labels", []), where),
                 "kinds": {k: amounts(v, f"{where}.kinds.{k}") for k, v in m.get("kinds", {}).items()},
             }  # fmt: skip
         for name, d in raw.get("devices", {}).items():
@@ -95,7 +95,7 @@ class Settings:
             here = host if NAME.match(host) else "here"
             self.machines[here] = {
                 "ssh": "", "hostname": host, "cores": 0, "keep": 0, "max": {}, "never": [], "only": [], "jobs": 0,
-                "avoid": 0.0, "quiet_card": 25, "labels": [], "kinds": {},
+                "avoid": 0.0, "quiet_card": 25, "by_request": False, "labels": [], "kinds": {},
             }  # fmt: skip
 
     @classmethod
@@ -133,7 +133,7 @@ def project_file(top: Path | None) -> dict:
     raw = read_toml(path)
     belongs = f"a machine, address or login belongs in {config_dir() / 'settings.toml'}, never in this file"
     for key in raw:
-        if key not in ("project", "kinds"):
+        if key not in ("project", "kinds", "copy"):
             raise DibsError(f"{path}: {key!r} is not allowed here; {belongs}")
     name = raw.get("project", "")
     if name and (not isinstance(name, str) or not NAME.match(name)):
@@ -149,4 +149,10 @@ def project_file(top: Path | None) -> dict:
             kinds[kind] = {"base": base, **amounts(table, f"{path}: kinds.{kind}")}
         except DibsError as err:
             raise DibsError(f"{err}; {belongs}") from err
-    return {"project": name, "kinds": kinds}
+    copy = raw.get("copy", {})
+    if not isinstance(copy, dict) or set(copy) - {"include", "exclude"}:
+        raise DibsError(f"{path}: [copy] takes include and exclude")
+    for key, names in copy.items():
+        if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+            raise DibsError(f"{path}: copy.{key} must be a list of file names or patterns")
+    return {"project": name, "kinds": kinds, "copy": copy}

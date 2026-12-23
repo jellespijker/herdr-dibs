@@ -36,6 +36,7 @@ def parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="wait for a place, run a command, give the place back", usage="dibs run [options] -- command ...")
     run.add_argument("--kind", default="", help=f"a preset: {', '.join(KINDS)}, or one from {PROJECT_FILE}")
     add_needs(run)
+    run.add_argument("--here-too", action="store_true", help="this computer will do as well, for a command that can run without ssh")
     run.add_argument("--cores", type=cores, help='a number, or "all"')
     run.add_argument("--mem", metavar="SIZE", help="memory, such as 24G")
     run.add_argument("--vram", metavar="SIZE", help="graphics memory")
@@ -47,6 +48,12 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--even-if-offline", action="store_true", help="use a device although the home cannot be reached")
     run.add_argument("command", nargs=argparse.REMAINDER)
 
+    copy = sub.add_parser("copy", help="inside a job: bring a folder to its machine, sending only what changed")
+    copy.add_argument("folder", nargs="?", default=".")
+    copy.add_argument("--to", default="", metavar="FOLDER", help="where in $DIBS_DIR (directly in it)")
+    copy.add_argument("--exclude", action="append", default=[], metavar="PATTERN", help="also leave this out, as in rsync")
+    copy.add_argument("--include", action="append", default=[], metavar="PATTERN", help="take this along although git ignores it")
+    copy.add_argument("--all", action="store_true", help="take along everything that git ignores")
     hold = sub.add_parser("hold", help="keep a device after the command has ended, such as for a print")
     add_needs(hold)
     hold.add_argument("--for", dest="time", required=True, metavar="TIME", help="how long, such as 6h")
@@ -102,7 +109,7 @@ def make_job(args: argparse.Namespace, command: str) -> dict:
     return {
         "project": args.project or own.get("project") or project, "label": args.label[:60], "kind": kind,
         "base": base or "node", "file": chain, "asked": asked, "on": args.on, "checkout": client.folder_key(top),
-        "using": getattr(args, "hold", ""),
+        "using": getattr(args, "hold", ""), "here_too": getattr(args, "here_too", False),
     }  # fmt: skip
 
 
@@ -122,6 +129,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     if os.environ.get("DIBS_JOB"):
         return client.inside(command, device)
     return client.Run(job, command, args.full_code, args.even_if_offline, device, pinned=len(job["on"]) == 1).run()
+
+
+def cmd_copy(args: argparse.Namespace) -> int:
+    from .copy import copy
+
+    for line in copy(args.folder, args.to, args.exclude, args.include, args.all):
+        client.say(line)
+    return 0
 
 
 def cmd_hold(args: argparse.Namespace) -> int:
@@ -227,7 +242,8 @@ def main(argv: list[str] | None = None) -> int:
         from . import home
 
         return home.main()
-    commands = {"run": cmd_run, "hold": cmd_hold, "status": cmd_status, "advice": cmd_advice, "add": cmd_add, "doctor": cmd_doctor}
+    commands = {"run": cmd_run, "copy": cmd_copy, "hold": cmd_hold,
+                "status": cmd_status, "advice": cmd_advice, "add": cmd_add, "doctor": cmd_doctor}
     try:
         if args.op == "_guard":
             return client.guard(args.job, args.host)

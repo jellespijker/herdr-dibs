@@ -31,8 +31,8 @@ Light work (reading files, git, a test of a second or two) needs no place.
 
 ## Where it runs
 
-`dibs` picks a machine and tells the command which. It does not copy files or start your work elsewhere; the script does
-that. `dibs` itself logs in there only to measure, to end a killed job and to remove its folder.
+`dibs` picks a machine and tells the command which. It does not start your work elsewhere; the script does
+that, and `dibs copy` brings the files. `dibs` itself logs in there only to measure, to end a killed job and to remove its folder.
 
 | Variable | Is |
 |---|---|
@@ -43,7 +43,9 @@ that. `dibs` itself logs in there only to measure, to end a killed job and to re
 | `$DIBS_JOB` | the job; pass it on in the ssh command, or `dibs` cannot end the job there or measure it |
 | `$DIBS_DEVICE`, `$DIBS_DEVICE_ADDRESS` | the device you got |
 
-- A plain command such as `make` runs on this computer: say `--on here`.
+- A plain command such as `make` runs on this computer: say `--on here`. It waits its turn there like anywhere else.
+- `--here-too` says that this computer will do as well as the others. Use it for light tests, a build or one browser, and only
+  when your script can run with an empty `$DIBS_HOST`. Without it, a person's own computer is never chosen.
 - Otherwise let `dibs` choose. `--on NAME` is only for before-and-after measurements, which need the same machine, and for work
   that only one machine can do. A job that names a machine waits for it while others stand free.
 
@@ -53,15 +55,24 @@ A complete script for another machine:
 #!/usr/bin/env bash
 set -uo pipefail
 # The test for DIBS_JOB is needed: without it the script starts itself for ever.
-[ -n "${DIBS_JOB:-}" ] || exec dibs run --kind node --label "rules" -- "$0" "$@"
+[ -n "${DIBS_JOB:-}" ] || exec dibs run --kind node --here-too --label "rules" -- "$0" "$@"
 cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
 if [ -z "${DIBS_HOST:-}" ]; then node test/rules.mjs; exit; fi
-ssh -o BatchMode=yes "$DIBS_HOST" "mkdir -p $DIBS_DIR/out" || exit 75   # not reached: dibs tries another machine
-rsync -a --exclude .git --exclude out ./ "$DIBS_HOST:$DIBS_DIR/" || exit 75
+dibs copy || exit   # sends what changed; when the machine is not reached, dibs tries another one
 ssh "$DIBS_HOST" "export DIBS_JOB=$DIBS_JOB; cd $DIBS_DIR && node test/rules.mjs"; code=$?
 mkdir -p out && rsync -a "$DIBS_HOST:$DIBS_DIR/out/" out/
 exit $code
 ```
+
+`dibs copy [FOLDER] [--to FOLDER]` brings a folder (the current one) into `$DIBS_DIR` on the machine of the job, and sends only
+what changed since the last time. The job holds its place while it copies, so use it instead of an `rsync` of everything.
+
+- It takes your files as they are now, also what is not committed. `.git` stays out, and so does everything that git ignores.
+- **Files that git ignores but the job needs**, such as `.env` or `.npmrc`: `dibs copy` names the ones it left out. Take them
+  along with `--include .env`, or for the whole project in `.herdr-dibs.toml` (below). They go only into `$DIBS_DIR`, which is
+  removed at the end. Take a file with a password along only if the job cannot do without it, and never print it.
+- Do not take `node_modules` or `.venv` along: install there from the lock file (`npm ci --prefer-offline`).
+- `--exclude design` leaves out large folders that the test does not read.
 
 ## Leave nothing behind
 
@@ -135,4 +146,8 @@ base = "build"
 cores = 8
 mem = "16G"
 needs = ["nvidia"]     # a general label, never a name
+
+[copy]                 # for dibs copy; names only, never what is in the files
+include = [".env", ".npmrc"]
+exclude = ["design"]
 ```

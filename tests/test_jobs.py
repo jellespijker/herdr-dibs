@@ -228,6 +228,27 @@ def test_on_here(farm: Farm):
     assert (r.returncode, r.stdout) == (0, "just here\n") and "not one of the shared machines" in r.stderr
 
 
+MINE = '\n[machines.mine]\nssh = "me@mine"\nhostname = "{}"\ncores = 640\nby_request = true\n'
+SHOW = ("--mem", "0", "--cores", "1", "--", "sh", "-c", 'echo "$DIBS_MACHINE [$DIBS_HOST]"')
+
+
+def test_my_own_computer_measures_itself(farm: Farm):
+    farm.settings(SETTINGS + MINE.format(os.uname().nodename))
+    for name in ("big", "small"):
+        (farm.tmp / f"down-me@{name}").touch()
+    refused = farm.start("run", "--wait", "1s", *SHOW)
+    assert farm.dibs("run", "--here-too", *SHOW).stdout == "mine []\n"
+    refused.communicate()
+    assert refused.returncode == 76
+
+
+def test_nobody_logs_in_to_my_own_computer(farm: Farm):
+    farm.settings(SETTINGS + MINE.format("another-computer"))
+    assert farm.dibs("run", "--here-too", *SHOW).stdout in ("big [me@big]\n", "small [me@small]\n")
+    farm.dibs("status")
+    assert "me@mine" not in (farm.tmp / "probes").read_text()
+
+
 def test_many_at_once_all_get_their_turn(farm: Farm):
     jobs = [farm.start("run", "--kind", "build", "--project", f"p{n % 3}", "--", "sh", "-c", f"echo {n}") for n in range(12)]
     assert sorted(int(j.communicate(timeout=60)[0]) for j in jobs) == list(range(12))

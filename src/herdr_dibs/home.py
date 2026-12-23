@@ -125,6 +125,7 @@ def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int
         used = job.get("used")
         store.remember(state["events"][-1] | {
             "waited": round(job["started"] - job["since"], 1), "pinned": len(job.get("on", [])) == 1, "cores": job["cores"],
+            "prep": job.get("prep", 0),
             "used": {"cores": round(used["cpu"] / used["secs"], 2), "mem": used["mem"]} if used else None,
         })  # fmt: skip
     del state["jobs"][job["id"]]
@@ -172,11 +173,18 @@ def note_probe(state: dict, results: dict, settings: Settings, now: float) -> No
         if seen is None:
             state["machines"][name] = {**old, "at": now, "up": False, "asked": 0}
             continue
-        for job_id, (cpu, mem) in seen.pop("jobs", {}).items():
-            job = state["jobs"].get(job_id)
-            if job and job["status"] == "running" and job["machine"] == name and now - job["started"] >= 5:
+        working = seen.pop("jobs", None)  # None: an older client, which does not look at jobs
+        for job in state["jobs"].values() if working is not None else ():
+            secs = now - (job["started"] or now)
+            if job["status"] != "running" or job["machine"] != name or secs < 5:
+                continue
+            if job["id"] in working:
+                cpu, mem = working[job["id"]]
                 old_used = job.get("used", {"cpu": 0, "mem": 0})
-                job["used"] = {"cpu": max(cpu, old_used["cpu"]), "mem": max(mem, old_used["mem"]), "secs": now - job["started"]}
+                since = max(1.0, secs - job.get("prep", 0))
+                job["used"] = {"cpu": max(cpu, old_used["cpu"]), "mem": max(mem, old_used["mem"]), "secs": since}
+            elif "used" not in job:
+                job["prep"] = round(secs, 1)  # nothing of it runs there yet: it copies its files
         ours = sum(j["cores"] for j in state["jobs"].values()
                    if j["status"] == "running" and j["machine"] == name and now - j["started"] > 5)  # fmt: skip
         state["machines"][name] = {**seen, "at": now, "up": True, "asked": 0, "other": round(max(0.0, seen["busy"] - ours), 1)}
@@ -201,6 +209,15 @@ def ssh_name(settings: Settings, state: dict, name: str, client: str) -> str:
     m = settings.machines[name]
     host = m["hostname"] or state["machines"].get(name, {}).get("hostname", "")
     return "" if host == client else m["ssh"]
+
+
+def reachable(settings: Settings, state: dict, names: list[str], client: str) -> dict[str, str]:
+    """Whom this client measures. Somebody's own computer measures itself; others often cannot log in there."""
+    hosts = {n: ssh_name(settings, state, n, client) for n in names}
+    for n in [n for n, ssh in hosts.items() if ssh and settings.machines[n]["by_request"]]:
+        del hosts[n]
+        state["machines"][n]["asked"] = 0
+    return hosts
 
 
 def describe(job: dict, now: float) -> str:
@@ -245,11 +262,11 @@ class Connection:
         settings = self.settings()
         job = message["job"]
         now = time.time()
-        names = job.pop("on")
+        names, here_too = job.pop("on"), job.pop("here_too", False)
         client = job["from"]
         with self.store.open() as state:
+            mine = [n for n in settings.machines if ssh_name(settings, state, n, client) == ""]
             if "here" in names:
-                mine = [n for n in settings.machines if ssh_name(settings, state, n, client) == ""]
                 if not mine:
                     self.send(ev="alone", text="this computer is not one of the shared machines")
                     return
@@ -257,6 +274,7 @@ class Connection:
             if self.unknown_kind(job, settings):
                 return
             job |= {
+                "also": mine if here_too else [],
                 "on": [n for n in names if n not in settings.devices], "on_devices": [n for n in names if n in settings.devices],
                 "status": "waiting", "since": now, "machine": "", "devices": [], "session": secrets.token_hex(8),
                 "project": settings.groups.get(job["project"], job["project"]), "started": None,
@@ -350,8 +368,8 @@ class Connection:
         self.ask(state, settings, job, due(state, candidates(job, settings, state["off"]), now))
 
     def ask(self, state: dict, settings: Settings, job: dict, names: list[str]) -> None:
-        if names:
-            hosts = {n: ssh_name(settings, state, n, job["from"]) for n in names}
+        hosts = reachable(settings, state, names, job["from"])
+        if hosts:
             self.send(ev="probe", machines=hosts)
 
     def grant(self, state: dict, settings: Settings, job: dict) -> None:
@@ -449,7 +467,7 @@ def answer(store: Store, message: dict) -> dict:
             raise DibsError(f"unknown question {op!r}")
         turn = give_turns(store, state, settings, now)
         ask = due(state, [n for n in settings.machines if n not in state["off"]], now) if message.get("look") else []
-        hosts = {n: ssh_name(settings, state, n, message.get("from", "")) for n in ask}
+        hosts = reachable(settings, state, ask, message.get("from", ""))
         return {"ev": "status", **snapshot(state, settings, turn, now), "probe": hosts}
 
 

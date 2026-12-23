@@ -99,6 +99,22 @@ def suggestions(kind: str, about: dict) -> list[str]:
     return out
 
 
+def slow_starts(rows: list[dict]) -> list[str]:
+    """Projects whose jobs hold a place for long before their work begins."""
+    out = []
+    for project in sorted({r["project"] for r in rows}):
+        mine = [r for r in rows if r["project"] == project and r["secs"] >= 20 and "prep" in r]
+        late = [r for r in mine if r.get("used") and r["prep"] >= 0.3 * r["secs"]]
+        if len(late) >= ENOUGH and len(late) >= 0.3 * len(mine):
+            prep, secs = clock(median(r["prep"] for r in late)), clock(median(r["secs"] for r in late))
+            text = f"{len(late)} of {len(mine)} jobs of {project} hold a place for {prep} of {secs} before their work begins"
+            out.append(f"{text}: copy fewer files")
+        never = [r for r in mine if not r.get("used") and r["prep"] >= 20]
+        if len(never) >= ENOUGH:
+            out.append(f"{len(never)} jobs of {project} were never seen at work: they only copied files, or do not pass on DIBS_JOB")
+    return out
+
+
 def advise(rows: list[dict], days: float) -> dict:
     ran = [r for r in rows if r["machine"]]
     well = [r for r in ran if r["code"] == 0]
@@ -117,4 +133,5 @@ def advise(rows: list[dict], days: float) -> dict:
                 "waited": round(sum(waits) / len(waits)) if waits else None, **about["speeds"].get(name, {"times": None, "pieces": 0}),
             }  # fmt: skip
         kinds[kind] = {"jobs": len(mine), "used": about["used"], "machines": machines}
+    tips += slow_starts(ran)
     return {"days": days, "jobs": len(ran), "kinds": kinds, "same": same_work(well), "suggestions": tips, "enough": ENOUGH}

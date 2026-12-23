@@ -135,3 +135,14 @@ def test_kinds_can_differ_per_machine():
     part = running_part(job("a", "build"), "big", [], s, seen(), NOW)
     assert (part["cores"], part["mem"]) == (10, 24)
     assert running_part(job("a", "build", asked={"cores": 2}), "big", [], s, seen(), NOW)["cores"] == 2
+
+
+def test_somebodys_own_computer_takes_only_jobs_that_ask():
+    s = settings(SETTINGS + '\n[machines.desk]\nssh = "desk"\ncores = 64\nby_request = true\n')
+    measured = {"big": {**seen(), "up": False}, "small": {**seen(4), "up": False}, "desk": seen(64)}
+    assert not turn([job("a")], s, measured).grants
+    assert turn([job("a", also=["desk"])], s, measured).grants == [("a", "desk", [])]
+    assert turn([job("a", on=["desk"])], s, measured).grants == [("a", "desk", [])]
+    assert not turn([job("a", on=["big"])], s, measured).grants
+    alone = settings('[machines.desk]\nssh = "desk"\nby_request = true\n')
+    assert "no machine can do this" in impossible(job("a"), alone) and not impossible(job("a", also=["desk"]), alone)

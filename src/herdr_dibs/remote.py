@@ -16,9 +16,11 @@ echo "cores $(nproc)"
 echo "cpu $a $b"
 awk '/^MemTotal/{print "mem_total", $2} /^MemAvailable/{print "mem_free", $2}' /proc/meminfo
 echo "disk_free $(df -Pk "$HOME" | awk 'NR==2{print $4, $2}')"
-if command -v nvidia-smi >/dev/null 2>&1; then
-  timeout 5 nvidia-smi --query-gpu=utilization.gpu,memory.free,memory.total --format=csv,noheader,nounits 2>/dev/null |
-    head -1 | sed 's/,//g; s/^/card /'
+# nvidia-smi can be there while its driver is not, on a computer with two cards for example.
+card=$(timeout 5 nvidia-smi --query-gpu=utilization.gpu,memory.free,memory.total --format=csv,noheader,nounits 2>/dev/null |
+  head -1 | sed 's/,//g' | grep -E '^[0-9]+ [0-9]+ [0-9]+ *$')
+if [ -n "$card" ]; then
+  echo "card $card"
 else
   for d in /sys/class/drm/card*/device; do
     [ -r "$d/gpu_busy_percent" ] && [ -r "$d/mem_info_vram_total" ] || continue
@@ -73,8 +75,12 @@ rm -rf -- "$HOME/.cache/herdr-dibs/jobs/$id"
 find "$HOME/.cache/herdr-dibs/jobs" -mindepth 1 -maxdepth 1 -type d -mtime +2 2>/dev/null | while read -r old; do
   grep -qzx "DIBS_JOB=${old##*/}" /proc/[0-9]*/environ 2>/dev/null || rm -rf -- "$old"
 done
+find "$HOME/.cache/herdr-dibs/copies" -maxdepth 1 -name '*.lock' -mtime +14 2>/dev/null | while read -r old; do
+  rm -rf -- "${old%.lock}" "$old"
+done
 echo "$n"
 """
+COPIES = ".cache/herdr-dibs/copies"  # one kept copy per project, for `dibs copy`; SWEEP removes what nobody used for 14 days
 JOB_DIR = ".cache/herdr-dibs/jobs"  # in the home folder there; SWEEP removes the job's own folder in it
 
 

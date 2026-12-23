@@ -133,7 +133,9 @@ def in_order(waiting: list[dict], used: dict[str, float]) -> list[dict]:
 
 
 def candidates(job: dict, settings: Settings, off: list[str]) -> list[str]:
-    return [n for n in settings.machines if n not in off and (not job["on"] or n in job["on"])]
+    """Somebody's own computer (by_request) takes only jobs that ask for it."""
+    asked = {*job["on"], *job.get("also", [])}
+    return [n for n, m in settings.machines.items() if n not in off and (n in asked or (not job["on"] and not m["by_request"]))]
 
 
 def being_measured(measured: dict | None, now: float) -> bool:

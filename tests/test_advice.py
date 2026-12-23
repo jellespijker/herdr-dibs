@@ -6,7 +6,9 @@ import time
 
 from conftest import Farm
 from herdr_dibs.advice import advise
+from herdr_dibs.home import note_probe
 from herdr_dibs.remote import parse_probe
+from herdr_dibs.settings import Settings
 
 
 def row(label: str, machine: str, secs: float, kind: str = "node", **more: object) -> dict:
@@ -95,3 +97,18 @@ def test_the_probe_sees_a_real_job():
         busy.wait()
     cpu, mem = found["0123456789ab"]
     assert cpu > 0.3 and mem >= 0
+
+
+def test_copying_is_told_apart_from_working():
+    used = {"cores": 1.0, "mem": 1.0}
+    rows = [row("a", "one", 100, prep=60, used=used) for _ in range(3)] + [row("b", "one", 90, prep=85, used=None) for _ in range(3)]
+    tips = advise(rows, 30)["suggestions"]
+    assert any("3 of 6 jobs of p hold a place for 1:00 of 1:40" in t for t in tips) and any("never seen at work" in t for t in tips)
+    settings = Settings({"machines": {"one": {"ssh": "x", "cores": 4}}})
+    job = {"id": "0123456789ab", "status": "running", "machine": "one", "started": 1000.0, "cores": 1}
+    state = {"jobs": {job["id"]: job}, "machines": {}}
+    seen = {"hostname": "h", "cores": 4, "busy": 0.0}
+    note_probe(state, {"one": {**seen, "jobs": {}}}, settings, 1040.0)
+    note_probe(state, {"one": {**seen}}, settings, 1050.0)  # an older client says nothing about jobs
+    note_probe(state, {"one": {**seen, "jobs": {job["id"]: [20.0, 0.5]}}}, settings, 1060.0)
+    assert job["prep"] == 40 and job["used"] == {"cpu": 20.0, "mem": 0.5, "secs": 20.0}
