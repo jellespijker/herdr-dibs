@@ -11,6 +11,7 @@ from .settings import Settings
 
 FRESH = 120.0  # a measurement older than this is not trusted
 LARGE_AFTER = 300.0  # after this wait a job gets a machine kept free for it
+LATE_AFTER = 1800.0  # after this wait nothing goes before it on that machine any more: without this a job can wait for ever
 KNOWN = 3  # so many times the same work must have run before its duration counts
 TRIES = 2  # how often a job tries a machine that its script cannot reach
 AGAIN_AFTER = float(os.environ.get("DIBS_AGAIN_AFTER", 45))  # seconds between those; tests shorten it
@@ -240,11 +241,13 @@ def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict
         req = requirements(job, settings)
         # Emptying a machine takes long. So a job that needs all of it keeps it also at the moment it is empty: otherwise
         # the first in line takes it in that same moment, and the emptying starts again.
-        whole = (req["alone"] or req["cores"] == "all") \
+        late = now - job["since"] >= LATE_AFTER
+        whole = (late or req["alone"] or req["cores"] == "all") \
             and free_devices(job, split_needs(req, settings)[0], jobs, settings, set(off)) is not None
         busy = {n: bool(fit(job, n, there(n), measured.get(n), settings, now)[0]) for n in candidates(job, settings, off)}
         could = [n for n in busy if n not in turn.kept and (whole or busy[n])
-                 and not fit(job, n, [], calm(measured.get(n)) if n == job.get("kept") else measured.get(n), settings, now)[0]]  # fmt: skip
+                 and not fit(job, n, [], calm(measured.get(n)) if n == job.get("kept") or late and there(n) else measured.get(n),
+                             settings, now)[0]]  # fmt: skip
         if could and (whole or all(busy[n] for n in busy if n not in turn.kept)):
             first = min(could, key=lambda n: (busy[n], n != job.get("kept"), len(there(n)), sum(j["cores"] for j in there(n))))
             turn.kept[first] = job["id"]
@@ -269,7 +272,7 @@ def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict
                 if not reason and keeper["id"] != job["id"] and keeper["status"] == "waiting" \
                         and (rank(keeper), keeper["since"]) < (rank(job), job["since"]) \
                         and not leaves_room(job, keeper, there(name), name, settings, measured[name]) \
-                        and not slips_by(job, keeper, there(name), times or {}, settings, now):
+                        and (now - keeper["since"] >= LATE_AFTER or not slips_by(job, keeper, there(name), times or {}, settings, now)):
                     reason = "kept free for a job that " + ("goes first" if rank(keeper) < 2 else "waited longer")
                 if reason:
                     why[name] = reason

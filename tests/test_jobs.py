@@ -438,3 +438,23 @@ def test_a_stopped_job_leaves_the_line_also_when_its_connection_just_broke(farm:
             os.kill(int(pid), signal.SIGKILL)
     assert [p.wait(20) for p in jobs] == [143] * 4
     assert farm.status()["waiting"] == []
+
+
+def test_what_a_job_used_on_an_unreachable_machine_is_forgotten(farm: Farm):
+    from herdr_dibs.home import Connection, Store
+    from herdr_dibs.settings import Settings
+
+    store = Store(farm.tmp / "state")
+    job = {
+        "id": "j1", "session": "s", "project": "p", "label": "l", "kind": "node", "base": "node", "from": "here", "on": [],
+        "on_devices": [], "file": {}, "asked": {}, "status": "running", "since": 1.0, "started": 2.0, "deadline": 3.0, "machine": "big",
+        "devices": [], "cores": 1, "used": {"cpu": 400, "mem": 1, "secs": 100}, "prep": 5,
+    }  # fmt: skip
+    with store.open() as state:
+        state["jobs"]["j1"] = job
+    connection = Connection(store)
+    connection.good = Settings({"machines": {"big": {"ssh": "big"}, "small": {"ssh": "small"}}})
+    connection.settings = lambda: connection.good
+    assert not connection.heed({"op": "again"}, "j1", "s")
+    back = store.read()["jobs"]["j1"]
+    assert back["status"] == "waiting" and "used" not in back and "prep" not in back

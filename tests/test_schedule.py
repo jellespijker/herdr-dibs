@@ -278,3 +278,27 @@ def test_a_machine_kept_for_a_later_job_does_not_stop_an_older_one():
     jobs = [running(job("r"), "one", s), job("t", "time", since=300), job("old", since=0), job("young", since=900)]
     t = turn(jobs, s, {"one": seen()})
     assert t.kept == {"one": "t"} and t.grants == [("old", "one", [])]
+
+
+@pytest.mark.parametrize(("waited", "starts"), [(1000, "n"), (1900, "old")])
+def test_a_job_that_waited_very_long_keeps_its_machine_until_it_starts(waited: int, starts: str):
+    """Two projects could otherwise take turns before it for ever."""
+    s = settings("[machines.one]\nssh='one'\ncores=4\n")
+    old = job("old", project="a", since=1000 - waited, asked={"cores": 4})
+    t = turn([job("n", project="b", since=900, asked={"cores": 4}), old], s, {"one": seen(4)}, used={"a": 9, "b": 1})
+    assert [g[0] for g in t.grants] == [starts]
+
+
+def test_nobody_slips_by_a_job_that_waited_very_long():
+    s, times = settings(ONE), {"p\tnode\tquick": [5.0] * 3, "p\tnode\tlong": [5000.0] * 3}
+    there = running(job("r", label="long"), "one", s)
+    quick = job("q", since=900, label="quick")
+    assert turn([there, job("t", "time", since=0), quick], s, {"one": seen()}, times=times).grants == [("q", "one", [])]
+    assert turn([there, job("t", "time", since=-900), quick], s, {"one": seen()}, times=times).grants == []
+
+
+def test_a_job_that_waited_very_long_gets_its_turn_on_a_machine_that_our_own_jobs_overload():
+    s = settings(ONE)
+    small = [running(job(f"r{n}"), "one", s) for n in range(3)]
+    t = turn([*small, job("old", "build", since=-900)], s, {"one": seen(other=12)})
+    assert t.kept == {"one": "old"}

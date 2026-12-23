@@ -153,6 +153,8 @@ On such a machine:
 - While it is emptied for a job that needs all of it (`time`, `--cores all`), only a job that is known to be done in time may
   still start: that takes three earlier runs with the same label. Once empty it goes to that job, and to nobody else.
 
+- After 30 minutes in line a job of any size keeps its machine until it starts, and only jobs with room beside it still pass.
+
 So you start sooner with a small honest `--cores`, a steady label and no `--on`.
 
 **After "no place in time"** (exit 76) the same job, with the same label and from the same folder, keeps the time it has waited when

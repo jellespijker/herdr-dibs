@@ -454,6 +454,8 @@ class Connection:
                 earlier = job["tried"] if isinstance(job.get("tried"), dict) else {}
                 tried = {**earlier, name: [earlier.get(name, [0])[0] + 1, now]}
                 job |= {"status": "waiting", "machine": "", "devices": [], "started": None, "tried": tried}
+                for what in ("used", "prep"):  # what it did there says nothing about the next machine
+                    job.pop(what, None)
                 job["deadline"] = max(job["deadline"], now + 2 * AGAIN_AFTER)
                 if all(tried.get(n, [0])[0] >= TRIES for n in candidates(job, settings, state["off"])):
                     self.send(ev="full", text="none of the machines could be reached", code=EXIT_FULL)
