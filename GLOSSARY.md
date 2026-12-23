@@ -58,6 +58,10 @@ _Avoid_: Reservation, booking
 The **Jobs** that are waiting for a **Place**, in the order in which they will get one.
 _Avoid_: Queue, backlog
 
+**Kept free**:
+Said of a **Machine** on which a **Job** that has waited long, or goes first, gets the next **Place**. Others may still start there when they are not in its way.
+_Avoid_: Reserved, blocked, drained
+
 **Urgent**:
 Said of a waiting **Job** that goes before the ordinary ones, with a reason that everybody sees. An **Agent** may say so of its own **Job** after talking to the **Agents** whose **Jobs** it passes. What the person moves to the front goes before it.
 _Avoid_: Priority, escalated, important

@@ -31,7 +31,7 @@ Light work (reading files, git, a test of a second or two) needs no place.
 
 **Frame rates**: when the game is meant for a handheld, measure there with `play`; it is the real thing and leaves the large
 machines to others. Otherwise use `time`. Compare only numbers of the same machine. Put all measurements of one round in
-**one job**: every `time` job needs a whole empty machine, and ten of them empty it for a long while.
+**one job**: every `time` job needs a whole empty machine, and while that is being emptied hardly anything new starts there.
 
 ## Where it runs
 
@@ -96,7 +96,7 @@ dibs advice --json   # the same for a script
 - Give the same work the same short `--label` every time, on every machine: "rules", "touch, level 3". Machines are compared
   on equal labels only. Put no dates, counters or random seeds in it, and give other work another label.
 - An equal label also makes your job start sooner: `dibs` then knows how long it takes, and lets a short job use a machine that
-  is kept free for a large one. "other" or a cut-off command as a label does not help.
+  is being emptied for a large one. "other" or a cut-off command as a label does not help.
 - Start independent tests as separate jobs; they spread over the machines, and the line keeps it fair. Give each its own output
   folder. Put pieces of less than about 20 seconds together in one job of a fixed size ("rules, 10 seeds").
 - Keep at most about 10 of your jobs in line and start the next when one ends: waiting commands use memory on this computer.
@@ -140,6 +140,20 @@ Reading a device's status or logs needs no place.
 `dibs status` shows everything: for each waiting job how long it has waited, how long it waits at most, and which agent sent it.
 The label is visible to all, so no secrets in it. In a temporary copy of a project, add
 `--project NAME`, or it counts as another project.
+
+### Why a job waits while a machine has room
+
+Projects take turns; within a project the oldest job goes first. A job that has waited 5 minutes and fits nowhere (an urgent one:
+at once) gets one machine **kept free** for it, or large jobs would never start. `dibs status` shows this as "kept free for ID",
+and as "kept free for a job that waited longer" at the jobs that wait for it. On such a machine:
+
+- Your job may still start if the other one has its place beside it. So a small `node` job passes a `browser` job that waits for a
+  browser place, but another `browser` job does not.
+- While it is emptied for a job that needs all of it (`time`, `--cores all`), only a job that is known to be done in time may
+  still start: that takes three earlier runs with the same label. Once empty it goes to that job, and to nobody else.
+
+So you start sooner with a small honest `--cores`, a steady label and no `--on`. Starting the same job again does not help: it
+loses the time it has waited.
 
 ## Urgent jobs
 
