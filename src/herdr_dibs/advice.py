@@ -13,16 +13,23 @@ from .model import clock
 ENOUGH = 3  # the same work on both machines, this many different pieces, before a speed is called known
 SAMPLES = 5  # measured jobs before an amount is suggested
 SLOWER = 1.25  # a smaller difference is not worth a suggestion
+UNEVEN = 3.0  # the longest time over the shortest, of one label on one machine
 SHORT = 3.0  # seconds; such jobs measure the copying, not the machine
+
+
+def by_work(rows: list[dict]) -> dict[tuple, dict[str, list[float]]]:
+    """Seconds per piece of the same work, per machine; only work that ran on several machines."""
+    times: dict[tuple, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        if r["label"] and r["secs"] >= SHORT:
+            times[r["project"], r["kind"], r["label"]][r["machine"]].append(r["secs"])
+    # One label for different work gives itself away: its times on one machine lie far apart.
+    return {k: on for k, on in times.items() if len(on) > 1 and all(max(t) <= UNEVEN * min(t) for t in on.values())}
 
 
 def speeds(rows: list[dict]) -> dict[str, dict]:
     """Per machine how long it takes for the same work, 1.0 being the fastest, and over how many pieces of work."""
-    times: dict[tuple, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    for r in rows:
-        if r["label"] and r["secs"] >= SHORT:
-            times[r["project"], r["label"]][r["machine"]].append(math.log(r["secs"]))
-    work = [{m: median(t) for m, t in per.items()} for per in times.values() if len(per) > 1]
+    work = [{m: math.log(median(t)) for m, t in on.items()} for on in by_work(rows).values()]
     # Machines that share no work, not even through a third one, cannot be compared: keep the largest group.
     groups: list[set[str]] = []
     for w in work:
@@ -60,13 +67,9 @@ def usage(rows: list[dict]) -> dict | None:
 
 def same_work(rows: list[dict]) -> list[dict]:
     """The same job on several machines, the most time-consuming first."""
-    per: dict[tuple, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    for r in rows:
-        if r["label"] and r["secs"] >= SHORT:
-            per[r["project"], r["kind"], r["label"]][r["machine"]].append(r["secs"])
     out = [
         {"project": p, "kind": k, "label": x, "machines": {m: {"secs": round(median(t), 1), "jobs": len(t)} for m, t in on.items()}}
-        for (p, k, x), on in per.items() if len(on) > 1
+        for (p, k, x), on in by_work(rows).items()
     ]  # fmt: skip
     return sorted(out, key=lambda w: -sum(m["secs"] * m["jobs"] for m in w["machines"].values()))[:12]
 

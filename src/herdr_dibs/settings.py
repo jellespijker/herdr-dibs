@@ -8,7 +8,7 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from .model import LABEL, NAME, DibsError, amounts
+from .model import KINDS, LABEL, NAME, DibsError, amounts
 
 PROJECT_FILE = ".herdr-dibs.toml"
 MACHINE_KEYS = {"ssh", "hostname", "cores", "keep", "mem", "vram", "labels", "max", "never", "only", "jobs", "avoid",
@@ -144,7 +144,7 @@ def project_file(top: Path | None) -> dict:
             raise DibsError(f"{path}: {kind!r} is not a usable name for a kind")
         table = dict(table)
         table.pop("about", None)
-        base = table.pop("base", "node")
+        base = table.pop("base", kind if kind in KINDS else "node")  # [kinds.browser] changes the built-in one
         try:
             kinds[kind] = {"base": base, **amounts(table, f"{path}: kinds.{kind}")}
         except DibsError as err:

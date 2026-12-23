@@ -9,12 +9,12 @@ Several agents, scripts and timers share this person's computers and devices. `d
 Put it in front of a heavy command:
 
 ```sh
-dibs run --kind build -- make -j6
+dibs run --kind build --on here --label "app" -- sh -c 'make -j"$DIBS_CORES"'
 ```
 
 It waits for a place, runs the command, and gives the place back, also when the job is killed. Output and exit code stay
-as they are. If the script already starts with `exec dibs run`, just run the script. A `dibs run` inside a job goes
-straight through.
+as they are. Use single quotes: `$DIBS_CORES` and the other variables exist only inside the job. If a script already takes
+its own place (it contains `dibs run`), just run the script.
 
 ## Which kind
 
@@ -24,25 +24,52 @@ straight through.
 | `build` | compiling | 6 cores; goes back to the machine with the earlier build |
 | `browser` | headless browsers, screenshots | 3 cores and a graphics card |
 | `ai` | a ComfyUI or Ollama batch | the graphics card, one batch at a time |
-| `time` | measuring frame rates or speed | a whole quiet machine |
-| `play` | a play test on a handheld, as a player has it | the whole handheld, while nobody plays on it |
+| `time` | measuring frame rates or speed | a whole quiet machine with a graphics card |
+| `play` | a play test on a handheld, as a player has it | the whole handheld, while nobody plays on it; finds it by itself |
 
-A project can have its own kinds in `.herdr-dibs.toml`. Light work (reading files, git, a test of a second or two) needs
-no place.
+Light work (reading files, git, a test of a second or two) needs no place.
 
 ## Where it runs
 
-- `dibs` does not copy files or log in anywhere. It picks a machine and tells the command: `$DIBS_MACHINE` (name),
-  `$DIBS_HOST` (ssh name; empty when it is this computer), `$DIBS_CORES`. The script does the copying and the ssh.
-- A plain command such as `make` runs on this computer, so say `--on here`.
-- Let `dibs` choose. `--on NAME` is only for before-and-after measurements that need the same machine, and for work that
-  only one machine can do; a job that names a machine waits for it while others stand free. Use it on the command line only.
-- In the ssh command, pass the job on: `ssh "$DIBS_HOST" "export DIBS_JOB=$DIBS_JOB; ..."`. Only then can `dibs` end it there
-  and measure what it uses.
-- Start no more parallel work than `$DIBS_CORES`: `make -j"$DIBS_CORES"`, as many browser pages or workers.
-- A script that cannot reach its machine must exit 75; `dibs` then tries another one. Use 75 for nothing else.
+`dibs` picks a machine and tells the command which. It does not copy files or start your work elsewhere; the script does
+that. `dibs` itself logs in there only to measure, to end a killed job and to remove its folder.
 
-## Which machine is best for it
+| Variable | Is |
+|---|---|
+| `$DIBS_HOST` | the ssh name; **empty when it is this computer**: then run without ssh |
+| `$DIBS_MACHINE` | the machine's name, for `--on` or a message |
+| `$DIBS_CORES` | how much may run at the same time: `make -j`, workers, browser pages |
+| `$DIBS_DIR` | a folder of this job alone, relative to the home folder there |
+| `$DIBS_JOB` | the job; pass it on in the ssh command, or `dibs` cannot end the job there or measure it |
+| `$DIBS_DEVICE`, `$DIBS_DEVICE_ADDRESS` | the device you got |
+
+- A plain command such as `make` runs on this computer: say `--on here`.
+- Otherwise let `dibs` choose. `--on NAME` is only for before-and-after measurements, which need the same machine, and for work
+  that only one machine can do. A job that names a machine waits for it while others stand free.
+
+A complete script for another machine:
+
+```bash
+#!/usr/bin/env bash
+set -uo pipefail
+# The test for DIBS_JOB is needed: without it the script starts itself for ever.
+[ -n "${DIBS_JOB:-}" ] || exec dibs run --kind node --label "rules" -- "$0" "$@"
+cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
+if [ -z "${DIBS_HOST:-}" ]; then node test/rules.mjs; exit; fi
+ssh -o BatchMode=yes "$DIBS_HOST" "mkdir -p $DIBS_DIR/out" || exit 75   # not reached: dibs tries another machine
+rsync -a --exclude .git --exclude out ./ "$DIBS_HOST:$DIBS_DIR/" || exit 75
+ssh "$DIBS_HOST" "export DIBS_JOB=$DIBS_JOB; cd $DIBS_DIR && node test/rules.mjs"; code=$?
+mkdir -p out && rsync -a "$DIBS_HOST:$DIBS_DIR/out/" out/
+exit $code
+```
+
+## Leave nothing behind
+
+A test copy that stays on a machine fills its disk. Put it in `$DIBS_DIR`: `dibs` removes that folder when the job ends, also
+when it is killed, so copy the results back first. If one script does several runs in one job, give each its own subfolder.
+Builds that must stay, for a faster next build, go in a folder with a fixed name; remove it together with its worktree.
+
+## Many jobs, and which machine is best
 
 Every job is measured by itself: how long it took and waited, and which cores and memory it used.
 
@@ -53,29 +80,21 @@ dibs advice --json   # the same for a script
 
 - Give the same work the same short `--label` every time, on every machine: "rules", "touch, level 3". Machines are compared
   on equal labels only. Put no dates, counters or random seeds in it, and give other work another label.
-- One job, one piece of work. Ten tests in one job cannot be compared or spread; ten jobs can run on several machines.
-- "Speed not known yet" means too few comparisons. Do not guess from it, and do not run jobs only to fill the table.
-- If `advice` says that a kind uses fewer or more cores than it gets, set `cores` for it in the project's `.herdr-dibs.toml`, or
-  use `--cores` for one job. Tell the person when it concerns a machine's own settings; those are theirs.
+- Start independent tests as separate jobs at the same time; they spread over the machines, and the line keeps it fair. For 40
+  seeds: 40 jobs with one label, each with its own output folder. Put pieces of less than about 20 seconds together in one job
+  of a fixed size ("rules, 10 seeds"), and give a long row of jobs a longer `--wait`.
+- Before and after a change: run both with `--kind time` and the same `--on NAME`, or both in one job. Label them apart.
+- "Speed not known yet (1 of 3 the same)" means that one piece of the same work ran on several machines, and three are needed.
+  Do not guess from it, and do not run jobs only to fill the table.
+- `advice` covers all projects. If your kind uses other cores than it gets, first check that your script uses `$DIBS_CORES`; then
+  set the amount in the project's `.herdr-dibs.toml`, or use `--cores` for one job. Machines and their limits are the person's:
+  tell them what `advice` says about those.
 - A `time` or `play` job is not measured while it runs, so that nothing disturbs it. Only its duration is kept.
-
-## Leave nothing behind
-
-A test copy that stays on a machine fills its disk. Put it in `$DIBS_DIR`, a folder of this job alone, relative to the
-home folder there. `dibs` removes it when the job ends, also when it is killed, so copy the results back first:
-
-```sh
-ssh "$DIBS_HOST" "mkdir -p $DIBS_DIR" && rsync -a ./ "$DIBS_HOST:$DIBS_DIR/"
-```
-
-If one job starts several runs, give each its own subfolder of `$DIBS_DIR`.
-
-Keep builds that must stay (for a faster next build) in a folder with a fixed name, and remove it with its worktree.
 
 ## Devices
 
 ```sh
-dibs run --needs printer -- ./flash.sh "$DIBS_DEVICE"         # for as long as the command runs
+dibs run --needs printer -- sh -c './flash.sh "$DIBS_DEVICE"'   # for as long as the command runs
 dibs hold --needs printer --for 6h --label "bench part"       # a print that outlives its command; prints an id
 dibs run --needs printer --hold ID -- ./start-print.sh        # use the device you hold
 dibs release ID                                               # give it back early
@@ -83,14 +102,22 @@ dibs release ID                                               # give it back ear
 
 Reading a device's status or logs needs no place.
 
-## Waiting
+## Waiting and exit codes
 
-- It says on stderr every 30 seconds where the job is in line and who holds the machines. That is not a hang.
-- Waiting can take longer than your shell tool allows (15 minutes by default, 30 for `time`). Run it in the background, or
-  use `--wait 5m`.
-- Exit 76: no place in time; nothing ran. Try later or ask the person. Exit 69: the home cannot be reached and the job
-  needs a device; nothing ran.
-- `dibs status` shows everything. Add `--label "short name"` so that others know what your job is; no secrets in it.
+- `dibs` says on stderr every 30 seconds where the job is in line and who holds the machines. That is not a hang.
+- It gives up after 15 minutes in line (30 for `time` and `play`); `--wait 1h` changes that, and limits only the waiting. Your
+  shell tool may stop sooner, and a stopped `dibs run` loses its place. So run it in the background.
+
+| Exit code | Means | Do |
+|---|---|---|
+| 76 | no place in time; nothing ran | later, or with a longer `--wait` |
+| 75 | no machine could be reached | look at `dibs status`; tell the person |
+| 69 | the home cannot be reached and the job needs a device; nothing ran | tell the person |
+| 137, 143 | the job was killed: ended by the person, or out of memory | look at `dibs status` first; it is no test result |
+| any other | the command's own | |
+
+`dibs status` shows everything. The label is visible to all, so no secrets in it. In a temporary copy of a project, add
+`--project NAME`, or it counts as another project.
 
 ## Do not
 
@@ -99,7 +126,10 @@ Reading a device's status or logs needs no place.
 - Do not write a machine's name, address or login in a committed file. `.herdr-dibs.toml` says what a job needs:
 
 ```toml
-[kinds.slicer-build]
+[kinds.browser]        # a built-in kind with other amounts in this project
+cores = 1
+
+[kinds.slicer-build]   # a kind of your own
 about = "The slicer and its tests"
 base = "build"
 cores = 8

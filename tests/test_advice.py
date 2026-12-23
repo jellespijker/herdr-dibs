@@ -31,6 +31,12 @@ def test_too_little_is_not_a_speed():
     assert advise([], 30)["jobs"] == 0
 
 
+def test_one_label_for_different_work_does_not_count():
+    rows = [row(f"x{n}", m, 10) for n in range(3) for m in ("a", "b")] + [row("x0", "a", 200)]
+    a = advise(rows, 30)
+    assert a["kinds"]["node"]["machines"]["a"]["pieces"] == 2 and len(a["same"]) == 2
+
+
 def test_through_a_third_machine():
     rows = [row(f"x{n}", m, 10 * f) for n in range(3) for m, f in (("a", 1), ("b", 2))]
     rows += [row(f"y{n}", m, 10 * f) for n in range(3) for m, f in (("b", 2), ("c", 3))]

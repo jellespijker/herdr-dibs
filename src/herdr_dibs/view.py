@@ -69,12 +69,14 @@ def advice(a: dict) -> str:
         used = k["used"]
         uses = f"; {used['jobs']} measured: up to {used['cores']:g} of {used['given']:g} cores, {used['mem']:g} GB" if used else ""
         out.append(f"\n{kind}, {k['jobs']} jobs{uses}")
+        known = sum(m["pieces"] >= a["enough"] for m in k["machines"].values())
         for name, m in sorted(k["machines"].items(), key=lambda x: (x[1]["pieces"] < a["enough"], x[1]["times"] or 0)):
-            if m["pieces"] >= a["enough"]:
+            if m["pieces"] >= a["enough"] and known > 1:
                 speed = "fastest" if m["times"] == 1 else f"{m['times']:g} times as long"
                 speed += f" ({m['pieces']} the same)"
             else:
-                speed = f"speed not known yet ({m['pieces']} of {a['enough']} the same)"
+                few = f" ({m['pieces']} of {a['enough']} the same)" if m["pieces"] < a["enough"] else ", nothing to compare it with"
+                speed = f"speed not known yet{few}"
             wait = f", waited {clock(m['waited'])}" if m["waited"] is not None else ""
             out.append(f"  {name:<16} {speed}; {m['jobs']} jobs, {clock(m['hours'] * 3600)} in all{wait}")
     if a["same"]:

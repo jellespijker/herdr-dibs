@@ -307,3 +307,12 @@ def test_a_mistake_in_the_settings_ends_no_job(farm: Farm):
     path.write_text(good + "\n[machines.new]\nword = 1\n")
     assert running.communicate(timeout=20)[0] == "done\n" and running.returncode == 0
     assert waiting.communicate(timeout=20)[0] == "me too\n" and waiting.returncode == 0
+
+
+def test_a_project_changes_a_built_in_kind(farm: Farm, tmp_path: Path):
+    repo = tmp_path / "game"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / ".herdr-dibs.toml").write_text("[kinds.browser]\ncores = 1\n[kinds.shots]\nbase = \"browser\"\nmem = 1\n")
+    for kind in ("browser", "shots"):  # "small" has no graphics card, which a browser needs
+        r = farm.dibs("run", "--kind", kind, "--", "sh", "-c", "echo $DIBS_MACHINE $DIBS_CORES", cwd=repo)
+        assert r.stdout == "big 1\n", r.stderr

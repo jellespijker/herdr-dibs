@@ -92,6 +92,8 @@ def make_job(args: argparse.Namespace, command: str) -> dict:
             raise DibsError(f"{PROJECT_FILE}: the kinds {', '.join(sorted(seen))} build on each other in a circle")
         seen.add(base)
         chain = {**{k: v for k, v in kinds[base].items() if k != "base"}, **chain}
+        if base == kinds[base]["base"]:
+            break  # a built-in kind with other amounts
         base = kinds[base]["base"]
     asked = {k: getattr(args, k, None) for k in ("cores", "mem", "vram", "card", "alone", "wait", "overdue")}
     asked = amounts({k: v for k, v in asked.items() if v is not None}, "command line")
