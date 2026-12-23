@@ -29,7 +29,16 @@ else
     pgrep -f '[r]eaper SteamLaunch' >/dev/null 2>&1 && busy=100
     echo "$busy $(cat "$d/mem_info_vram_total") $(cat "$d/mem_info_vram_used")" |
       awk '{print "card", $1, ($2-$3)/1048576, $2/1048576}'
+    card=yes
     break
+  done
+  # An Intel card tells how long it slept, and shares the memory of the computer: count half of that.
+  for d in /sys/class/drm/card*; do
+    [ -z "$card" ] && [ "$(cat "$d/device/vendor" 2>/dev/null)" = 0x8086 ] && [ -r "$d/power/rc6_residency_ms" ] || continue
+    s=$(cat "$d/power/rc6_residency_ms"); sleep 0.5; e=$(cat "$d/power/rc6_residency_ms")
+    awk -v slept=$((e - s)) '/^MemTotal/{t=$2} /^MemAvailable/{f=$2}
+      END {b = 100 - slept / 5; print "card", (b < 0 ? 0 : b > 100 ? 100 : b), f / 2048, t / 2048}' /proc/meminfo
+    card=yes
   done
 fi
 # What each job there uses: its processor seconds so far and its memory now. A browser wipes the environment of its
