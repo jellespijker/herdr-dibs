@@ -317,7 +317,7 @@ def test_a_place_is_reclaimed_when_its_computer_is_gone(farm: Farm):
     farm.until(lambda s: s["running"] and s["running"][0]["lost"])
     path = farm.tmp / "state" / "state.json"
     state = json.loads(path.read_text())
-    next(iter(state["jobs"].values()))["lost"] -= 200
+    next(iter(state["jobs"].values()))["lost"] -= 700
     path.write_text(json.dumps(state))
     assert alive(left)
     assert farm.dibs("run", "--on", "small", "--", "echo", "next").stdout == "next\n"

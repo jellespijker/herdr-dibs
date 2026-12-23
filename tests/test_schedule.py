@@ -302,3 +302,18 @@ def test_a_job_that_waited_very_long_gets_its_turn_on_a_machine_that_our_own_job
     small = [running(job(f"r{n}"), "one", s) for n in range(3)]
     t = turn([*small, job("old", "build", since=-900)], s, {"one": seen(other=12)})
     assert t.kept == {"one": "old"}
+
+
+def test_a_machine_that_cannot_keep_up_gets_no_new_jobs():
+    s = settings(ONE)
+    for stall, why in (({"disk": 40, "mem": 0}, "disk"), ({"disk": 0, "mem": 15}, "memory")):
+        t = turn([job("a")], s, {"one": seen(stall=stall)})
+        assert not t.grants and why in t.why["a"]
+    assert turn([job("a")], s, {"one": seen(stall={"disk": 15, "mem": 0})}).grants
+    assert not turn([job("a", "time")], s, {"one": seen(stall={"disk": 15, "mem": 0})}).grants  # it would spoil the measurement
+
+
+def test_a_machine_that_answers_slowly_is_the_second_choice():
+    s = settings("[machines.one]\ncores = 16\n[machines.two]\ncores = 8\n")
+    assert turn([job("a")], s, {"one": seen(took=9), "two": seen(8)}).grants == [("a", "two", [])]
+    assert turn([job("a")], s, {"one": seen(took=1.5), "two": seen(8)}).grants == [("a", "one", [])]

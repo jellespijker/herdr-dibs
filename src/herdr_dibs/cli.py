@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import socket
 import subprocess
+import sys
 from pathlib import Path
 
 from . import __version__, client, install, view
@@ -56,6 +58,11 @@ def parser() -> argparse.ArgumentParser:
     copy.add_argument("--exclude", action="append", default=[], metavar="PATTERN", help="also leave this out, as in rsync")
     copy.add_argument("--include", action="append", default=[], metavar="PATTERN", help="take this along although git ignores it")
     copy.add_argument("--all", action="store_true", help="take along everything that git ignores")
+    there = sub.add_parser("there", help="inside a job: run a script on its machine, which goes on when the network fails")
+    there.add_argument("script", nargs=argparse.REMAINDER, metavar="SCRIPT", help="one text, as for sh -c; - reads it from stdin")
+    fetch = sub.add_parser("fetch", help="inside a job: bring results back from its machine, also after a broken connection")
+    fetch.add_argument("source", metavar="FOLDER", help="a file or folder in $DIBS_DIR")
+    fetch.add_argument("to", nargs="?", default="", help="where to put it here (the same name)")
     hold = sub.add_parser("hold", help="keep a device after the command has ended, such as for a print")
     add_needs(hold)
     hold.add_argument("--for", dest="time", required=True, metavar="TIME", help="how long, such as 6h")
@@ -89,6 +96,7 @@ def parser() -> argparse.ArgumentParser:
     guard = sub.add_parser("_guard")
     guard.add_argument("job")
     guard.add_argument("host")
+    sub.add_parser("_finish").add_argument("news")
     return p
 
 
@@ -143,6 +151,22 @@ def cmd_copy(args: argparse.Namespace) -> int:
 
     for line in copy(args.folder, args.to, args.exclude, args.include, args.all):
         client.say(line)
+    return 0
+
+
+def cmd_there(args: argparse.Namespace) -> int:
+    from .there import there
+
+    words = args.script[1:] if args.script[:1] == ["--"] else args.script
+    if not words:
+        raise DibsError("what should run there? dibs there 'cd app && make'")
+    return there(sys.stdin.read() if words == ["-"] else words[0] if len(words) == 1 else shlex.join(words))
+
+
+def cmd_fetch(args: argparse.Namespace) -> int:
+    from .there import fetch
+
+    client.say(fetch(args.source, args.to))
     return 0
 
 
@@ -260,9 +284,11 @@ def main(argv: list[str] | None = None) -> int:
         from . import home
 
         return home.main()
-    commands = {"run": cmd_run, "copy": cmd_copy, "hold": cmd_hold,
+    commands = {"run": cmd_run, "copy": cmd_copy, "there": cmd_there, "fetch": cmd_fetch, "hold": cmd_hold,
                 "status": cmd_status, "urgent": cmd_urgent, "advice": cmd_advice, "add": cmd_add, "doctor": cmd_doctor}
     try:
+        if args.op == "_finish":
+            return client.finish(json.loads(args.news))
         if args.op == "_guard":
             return client.guard(args.job, args.host)
         if args.op in install.COMMANDS:

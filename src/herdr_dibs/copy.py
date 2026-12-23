@@ -18,8 +18,9 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from .model import EXIT_UNREACHABLE, DibsError
-from .remote import COPIES, clean_env, ssh_command
+from .remote import COPIES, ssh_command
 from .settings import project_file, project_of
+from .there import START_FOR, patiently
 
 SETTINGS_FILE = re.compile(
     r"\.env.*|\.npmrc|\.yarnrc.*|\.pypirc|\.netrc|\.tool-versions|local\.properties|.+\.local(\.[a-z]+)?|.*(secret|credential).*"
@@ -57,7 +58,7 @@ def rsync(source: Path, target: str, rules: list[str], *options: str) -> int:
     """Returns the bytes sent. Raises DibsError when it failed."""
     # Without --modify-window=-1 a change within the same second that keeps the size is not seen.
     command = ["rsync", "-a", "--stats", "--modify-window=-1", *options, "--from0", "--filter=. -", f"{source}/", target]
-    r = subprocess.run(command, input=b"\0".join(map(os.fsencode, rules)), capture_output=True, env={**clean_env(), "LC_ALL": "C"})
+    r = patiently(command, START_FOR, "trying again to copy", input=b"\0".join(map(os.fsencode, rules)))
     if r.returncode not in (0, VANISHED):
         lines = r.stderr.decode(errors="replace").strip().splitlines()
         raise DibsError(f"copying failed: {lines[0] if lines else f'rsync ended with {r.returncode}'}", EXIT_UNREACHABLE)

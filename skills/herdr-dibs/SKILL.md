@@ -63,12 +63,29 @@ set -uo pipefail
 # The test for DIBS_JOB is needed: without it the script starts itself for ever.
 [ -n "${DIBS_JOB:-}" ] || exec dibs run --kind node --here-too --label "rules" -- "$0" "$@"
 cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
-if [ -z "${DIBS_HOST:-}" ]; then node test/rules.mjs; exit; fi
+if [ -z "${DIBS_HOST:-}" ]; then node test/rules.mjs; exit; fi   # here, without a copy
 dibs copy || exit   # sends what changed; when the machine is not reached, dibs tries another one
-ssh "$DIBS_HOST" "export DIBS_JOB=$DIBS_JOB; cd $DIBS_DIR && node test/rules.mjs"; code=$?
-mkdir -p out && rsync -a "$DIBS_HOST:$DIBS_DIR/out/" out/
+dibs there 'node test/rules.mjs'; code=$?   # runs in $DIBS_DIR on that machine, and goes on when the network fails
+dibs fetch out                              # brings the results back, also after a broken connection
 exit $code
 ```
+
+### The network will fail: use `dibs there`, not plain `ssh`
+
+A command under plain `ssh` is lost when the connection breaks, also after an hour of work. **Do all work on another machine with
+`dibs there`.** The script runs there on its own. When the network is back, `dibs` passes on the rest of the output and the exit
+code, as if nothing had happened; you do nothing, and you do not start the job again.
+
+- `dibs there 'cd app && make -j"$DIBS_CORES"'`: one text in single quotes, read by bash there. It starts in `$DIBS_DIR` and knows the
+  `DIBS_...` variables. A longer script: `dibs there - <<'X'` ... `X`. It gets nothing on stdin.
+- `dibs fetch FOLDER [TO]` brings a file or folder from `$DIBS_DIR` back here, and waits for the network if it must.
+- Put a step that needs *this* computer in the middle (a copy, a check) before or after, not inside. Let the script on the other
+  machine do as much as possible in one go, and write its results to files there, not only to the screen.
+- A long job writes what is ready to a file as it goes (one result per seed or picture) and skips that when it starts again.
+- "goes on when the network is back" on stderr is no error: wait. Your own shell tool may stop the command, so run it in the
+  background.
+- An old script with its own `ssh`: replace `ssh "$DIBS_HOST" "..."` by `dibs there '...'`, and the `rsync` back by `dibs fetch`. If you
+  cannot, exit code 255 means that the connection broke. The job is ended there then, and must be started again.
 
 `dibs copy [FOLDER] [--to FOLDER]` brings a folder (the current one) into `$DIBS_DIR` on the machine of the job, and sends only
 what changed since the last time. The job holds its place while it copies, so use it instead of an `rsync` of everything.
@@ -134,14 +151,21 @@ Reading a device's status or logs needs no place.
 | Exit code | Means | Do |
 |---|---|---|
 | 76 | no place in time; nothing ran | still needed? Start it again within 10 minutes, or with a longer `--wait`. Else drop it |
+| 255 | your own `ssh` lost its connection; the work there was ended | start it again, with `dibs there` instead |
 | 75 | no machine could be reached, after two tries each | look at `dibs status`; tell the person |
 | 69 | the home cannot be reached and the job needs a device; nothing ran | tell the person |
 | 137, 143 | the job was killed: ended by the person, or out of memory | look at `dibs status` first; it is no test result |
 | any other | the command's own | |
 
+"The home does not answer" or "connection lost" on stderr: the network failed. `dibs` keeps your place in line and your running job, and
+comes back by itself. Do not stop or restart it.
+
 `dibs status` shows everything: for each waiting job how long it has waited, how long it waits at most, and which agent sent it.
 The label is visible to all, so no secrets in it. In a temporary copy of a project, add
 `--project NAME`, or it counts as another project.
+
+A machine that stands still waiting for its disk or its memory gets no new jobs until it is over, and one that answers slowly is
+chosen last. `dibs status` shows that, and the network traffic of each machine.
 
 ### Why a job waits while a machine has room
 

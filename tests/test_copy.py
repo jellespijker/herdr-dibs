@@ -55,7 +55,7 @@ def test_leaving_out_and_taking_along(farm: Farm, game: Path):
 def test_a_machine_that_is_gone_and_wrong_use(farm: Farm, game: Path):
     dibs = "python3 " + str(Path(__file__).parents[1] / "bin/dibs")
     r = run(farm, game, f"touch {farm.tmp}/down-me@big; {dibs} copy; echo $?; rm {farm.tmp}/down-me@big")
-    assert r.stdout == "75\n" and "copying failed" in r.stderr
+    assert r.stdout == "75\n" and "cannot be reached" in r.stderr
     assert "a folder inside" in run(farm, game, f"{dibs} copy --to ../x").stderr
     assert "works inside a job" in farm.dibs("copy", cwd=game).stderr
 

@@ -9,7 +9,7 @@ EXIT_NO_HOME = 69  # a device is needed and the home cannot be reached
 EXIT_UNREACHABLE = 75  # the script could not reach its machine: try another
 EXIT_FULL = 76  # no place in time
 
-GRACE = 120.0  # seconds a place is kept after its connection was lost
+GRACE = 600.0  # seconds a place is kept after its connection was lost; a network that fails takes everybody's connection at once
 LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,39}\Z")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}\Z")
 

@@ -17,17 +17,20 @@ from pathlib import Path
 from . import PROTOCOL, __version__
 from .advice import advise
 from .model import EXIT_FULL, EXIT_USAGE, GRACE, KINDS, DibsError, clock
-from .schedule import AGAIN_AFTER, TRIES, candidates, impossible, requirements, running_part, schedule, wants_machine, work
+from .schedule import AGAIN_AFTER, TRIES, Turn, candidates, impossible, requirements, running_part, schedule, wants_machine, work
 from .settings import Settings, state_dir
 
 KEEP_TIMES = 500  # kinds of work whose duration is remembered
 PROBE_EVERY = 30.0
 SILENT = 60.0  # a client that says nothing this long is gone
 KEEP_EVENTS = 200
+LISTEN = 25.0  # seconds without new places after jobs came back that the home had forgotten: others may still run
+TURN_EVERY = 1.0  # seconds; time passes, so the line is judged again also when nothing changed
 BACK_WITHIN = 600.0  # who comes back so soon after "no place in time" goes on with the time it has waited
 KEEP_DAYS = 90  # of the history
 WATCH_EVERY = 30.0  # seconds between two looks at what running jobs use
-EMPTY: dict = {"jobs": {}, "machines": {}, "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "waited": [], "seen": 0.0}
+EMPTY: dict = {"jobs": {}, "machines": {}, "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "waited": []}
+EMPTY |= {"seen": 0.0, "back": 0.0}  # the last look at the failures; the last return of forgotten jobs
 
 
 class Store:
@@ -38,6 +41,7 @@ class Store:
         (folder / "alive").mkdir(parents=True, exist_ok=True, mode=0o700)
         folder.chmod(0o700)
         self.path = folder / "state.json"
+        self.turn: tuple[Turn, float] | None = None  # judged while the lock is held; written down when it is let go
 
     @contextlib.contextmanager
     def open(self) -> Iterator[dict]:
@@ -45,11 +49,40 @@ class Store:
             fcntl.flock(lock, fcntl.LOCK_EX)
             state = self.read()
             before = json.dumps(state, sort_keys=True)
+            self.turn = None
             yield state
             if json.dumps(state, sort_keys=True) != before:
-                tmp = self.path.with_suffix(f".{os.getpid()}")
-                tmp.write_text(json.dumps(state))
-                os.replace(tmp, self.path)
+                self.write(self.path, state)
+            if self.turn:
+                turn, at = self.turn
+                self.write(self.folder / "turn.json", {"stamp": self.stamp(), "at": at, "line": turn.line, "why": turn.why})
+
+    def write(self, path: Path, what: dict) -> None:
+        tmp = path.with_suffix(f".{os.getpid()}")
+        try:
+            tmp.write_text(json.dumps(what))
+            os.replace(tmp, path)
+        except OSError:  # a full disk: the old file is still whole
+            tmp.unlink(missing_ok=True)
+            raise
+
+    def quiet_for(self, now: float) -> float:
+        """Seconds in which nobody reached the home; 0 when that is not remarkable."""
+        try:
+            quiet = now - json.loads((self.folder / "turn.json").read_text())["at"]
+        except (FileNotFoundError, ValueError):
+            return 0.0
+        return quiet if quiet > SILENT else 0.0
+
+    def judged(self, stamp: str, now: float) -> Turn | None:
+        """The turns that somebody gave a moment ago, if nothing changed since. Every waiting job has a process here: if each
+        of them judged the whole line each second, a long line would keep this computer busy."""
+        try:
+            last = json.loads((self.folder / "turn.json").read_text())
+        except (FileNotFoundError, ValueError):
+            return None
+        fresh = last["stamp"] == stamp and 0 <= now - last["at"] < TURN_EVERY
+        return Turn(line=last["line"], why=last["why"]) if fresh else None
 
     def read(self) -> dict:
         try:
@@ -87,11 +120,12 @@ class Store:
                         rows.append(row)
         return rows
 
-    def stamp(self) -> int:
+    def stamp(self) -> str:
         try:
-            return self.path.stat().st_mtime_ns
+            s = self.path.stat()
         except FileNotFoundError:
-            return 0
+            return "none"
+        return f"{s.st_mtime_ns} {s.st_ino}"  # two changes can fall in one tick of the clock
 
     def take_alive(self, session: str) -> object:
         f = open(self.folder / "alive" / session, "w")  # noqa: SIM115 - held until this process ends
@@ -142,8 +176,11 @@ def waited_before(state: dict, job: dict, now: float) -> float:
     return longest["secs"]
 
 
-def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int | None = None) -> None:
+def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int | None = None, left: bool = False) -> None:
+    """`left`: something of it may still run on its machine; the next job there ends that first."""
     event(state, job, what, now, code)
+    if left and job["machine"]:
+        state["sweeps"].append({"id": job["id"], "machine": job["machine"], "at": now})
     if job["status"] == "running" and job["machine"]:
         if not store.past.exists():
             for e in state["events"][:-1]:
@@ -166,22 +203,33 @@ def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int
 
 
 def reap(store: Store, state: dict, now: float) -> None:
-    """Lets go of jobs whose connection is gone, and of holds whose time is over."""
+    """Lets go of jobs whose connection is gone, and of holds whose time is over.
+
+    Two things keep a place longer. While nobody at all reached the home, the network was away and that time does not count.
+    And a job that was seen at work on its machine goes on there without us (`dibs there`)."""
+    away = store.quiet_for(now)
+    for job in state["jobs"].values():
+        if away and "lost" in job:
+            job["lost"] += away
     for job in list(state["jobs"].values()):
         if job["status"] == "held":
             if now >= job["until"]:
                 leave(store, state, job, "hold ended", now)
         elif store.is_alive(job["session"]):
             job.pop("lost", None)
-        elif now - job.setdefault("lost", now) >= GRACE:
-            if job["status"] == "running" and job["machine"]:
-                state["sweeps"].append({"id": job["id"], "machine": job["machine"], "at": now})
-            leave(store, state, job, "connection lost", now)
+        elif min(now - job.setdefault("lost", now), now - job.get("at_work", 0)) >= GRACE:
+            leave(store, state, job, "connection lost", now, left=job["status"] == "running")
     state["sweeps"] = [s for s in state["sweeps"] if now - s["at"] < 86400]
 
 
 def give_turns(store: Store, state: dict, settings: Settings, now: float) -> object:
     reap(store, state, now)
+    if 0 <= now - state["back"] < LISTEN:
+        line = sorted((j for j in state["jobs"].values() if j["status"] == "waiting"), key=lambda j: j["since"])
+        why = "the home lost its connections and first listens which jobs still run"
+        turn = Turn(line=[j["id"] for j in line], why={j["id"]: why for j in line})
+        store.turn = (turn, now)
+        return turn
     present = {i: j for i, j in state["jobs"].items() if not (j["status"] == "waiting" and "lost" in j)}
     turn = schedule(settings, present, state["machines"], state["used"], state["sticky"], state["off"], now, store.times(state))
     for n, (job_id, machine, devices) in enumerate(turn.grants):
@@ -194,6 +242,7 @@ def give_turns(store: Store, state: dict, settings: Settings, now: float) -> obj
             job |= {"status": "held", "until": now + job["hold"]}
     for name, job_id in turn.kept.items():
         state["jobs"][job_id]["kept"] = name
+    store.turn = (turn, now)
     return turn
 
 
@@ -205,12 +254,16 @@ def note_probe(state: dict, results: dict, settings: Settings, now: float) -> No
         if seen is None:
             state["machines"][name] = {**old, "at": now, "up": False, "asked": 0}
             continue
+        if seen.get("moved") and old.get("moved") and now - old["at"] >= 1:  # MB a second, in and out
+            rates = [(b - a) / 1e6 / (now - old["at"]) for a, b in zip(old["moved"], seen["moved"], strict=True)]
+            seen["net"] = [round(max(0.0, r), 1) for r in rates]
         working = seen.pop("jobs", None)  # None: an older client, which does not look at jobs
         for job in state["jobs"].values() if working is not None else ():
             secs = now - (job["started"] or now)
             if job["status"] != "running" or job["machine"] != name or secs < 5:
                 continue
             if job["id"] in working:
+                job["at_work"] = now
                 cpu, mem = working[job["id"]]
                 old_used = job.get("used", {"cpu": 0, "mem": 0})
                 since = max(1.0, secs - job.get("prep", 0))
@@ -291,6 +344,8 @@ class Connection:
     # One job, from asking to done.
 
     def submit(self, message: dict) -> None:
+        """A new job. Or one that the home forgot while its connection was lost: then `waited` and perhaps `place` and `ran`
+        tell how far it was. Durations, because the clocks of two computers differ."""
         settings = self.settings()
         job = message["job"]
         now = time.time()
@@ -321,14 +376,22 @@ class Connection:
                 return
             if job.setdefault("urgent", ""):
                 job["urgent"] = {"why": job["urgent"][:100], "at": now}
-            wait = requirements(job, settings)["wait"]
-            job["deadline"] = now + max(wait, 10.0)  # time to measure the machines at least once
-            job["since"] = now - waited_before(state, job, now)
+            wait, waited, place = requirements(job, settings)["wait"], message.get("waited", 0.0), message.get("place")
+            job["deadline"] = now + max(wait - waited, 10.0)  # time to measure the machines at least once
+            job["since"] = now - (waited or waited_before(state, job, now))
+            if place and (not place["machine"] or place["machine"] in settings.machines):
+                seen = state["machines"].get(place["machine"])
+                job |= running_part(job, place["machine"], place["devices"], settings, seen, now - message["ran"])
+                job |= {"cores": place["cores"], "since": job["since"] - message["ran"]}
+                state["sweeps"] = [s for s in state["sweeps"] if s["id"] != job["id"]]  # it is alive after all
+            if message["op"] == "attach" and now - state["back"] > 10 * LISTEN:
+                state["back"] = now
+            told = job["started"]
             alive = self.store.take_alive(job["session"])
             state["jobs"][job["id"]] = job
         words = {*settings.devices, *(x for d in settings.devices.values() for x in d["labels"])}
-        self.send(ev="line", devices=sorted(words))
-        self.stay(job["id"], job["session"], alive)
+        self.send(ev="line", devices=sorted(words), wait=job["deadline"] - now)
+        self.stay(job["id"], job["session"], alive, told)
 
     def unknown_kind(self, job: dict, settings: Settings) -> bool:
         known = {**KINDS, **settings.kinds}
@@ -343,14 +406,26 @@ class Connection:
         alive = self.store.take_alive(session)
         with self.store.open() as state:
             job = state["jobs"].get(message["id"])
+            if job:
+                state["sweeps"] = [s for s in state["sweeps"] if s["id"] != job["id"]]
+            elif not message.get("job"):  # an older client
+                self.send(ev="gone")
+                return
+        if not job:
+            self.submit(message)
+            return
+        with self.store.open() as state:
+            job = state["jobs"].get(message["id"])
             if not job:
                 self.send(ev="gone")
                 return
             (self.store.folder / "alive" / job["session"]).unlink(missing_ok=True)
             job["session"] = session
             job.pop("lost", None)
-            told = job["started"]
-        self.send(ev="line")
+            # A place that was given just as the connection broke: the client has not heard of it.
+            told = job["started"] if message.get("place") or not message.get("job") else None
+            left = job["deadline"] - time.time()
+        self.send(ev="line", wait=left)
         self.stay(message["id"], session, alive, told)
 
     def stay(self, job_id: str, session: str, alive: object, told: float | None = None) -> None:
@@ -367,11 +442,21 @@ class Connection:
             if self.closed or now - self.heard > SILENT:
                 return  # the lock goes with this process; the place is kept for a while
             fresh = self.store.stamp()
-            if fresh == stamp and now - passed < (10 if told else 1):
+            if fresh == stamp and now - passed < (10 if told else TURN_EVERY):
                 continue
+            turn = self.store.judged(fresh, now)
+            if turn:  # another one has just given turns: only look whether anything concerns this job
+                state = self.store.read()
+                if self.nothing_new(state, settings, job_id, session, told, now):
+                    stamp, passed = fresh, now
+                    job = state["jobs"][job_id]
+                    if job["status"] == "waiting" and now - spoken >= 30 and now - began > 1.5:
+                        spoken = now
+                        self.send(ev="waiting", text=self.waiting_text(state, turn, job, now))
+                    continue
             passed = now
             with self.store.open() as state:
-                turn = give_turns(self.store, state, settings, now)
+                turn = self.store.judged(self.store.stamp(), now) or give_turns(self.store, state, settings, now)
                 job = state["jobs"].get(job_id)
                 if not job or job["session"] != session:
                     self.send(ev="gone")
@@ -400,6 +485,18 @@ class Connection:
                 elif job["machine"] and now - job["started"] >= 8:  # soon a first time, so that short jobs are measured too
                     self.ask(state, settings, job, due(state, [job["machine"]], now, WATCH_EVERY if job.get("used") else 5))
             stamp = self.store.stamp()
+
+    def nothing_new(self, state: dict, settings: Settings, job_id: str, session: str, told: float | None, now: float) -> bool:
+        job = state["jobs"].get(job_id)
+        if not job or job["session"] != session or job.get("end") or "lost" in job:
+            return False
+        if job["status"] == "waiting":
+            names = candidates(job, settings, state["off"]) if wants_machine(job, settings) else []
+            return now < job["deadline"] and not due(state, names, now)
+        if told != job["started"]:
+            return False
+        names = [job["machine"]] if job["machine"] and now - job["started"] >= 8 else []
+        return not due(state, names, now, WATCH_EVERY if job.get("used") else 5)
 
     def ask_probe(self, state: dict, settings: Settings, job: dict, now: float) -> None:
         if not wants_machine(job, settings):
@@ -455,7 +552,9 @@ class Connection:
                 earlier = job["tried"] if isinstance(job.get("tried"), dict) else {}
                 tried = {**earlier, name: [earlier.get(name, [0])[0] + 1, now]}
                 job |= {"status": "waiting", "machine": "", "devices": [], "started": None, "tried": tried}
-                for what in ("used", "prep"):  # what it did there says nothing about the next machine
+                if name:  # it may have started something there before the connection broke
+                    state["sweeps"].append({"id": job["id"], "machine": name, "at": now})
+                for what in ("used", "prep", "at_work"):  # what it did there says nothing about the next machine
                     job.pop(what, None)
                 job["deadline"] = max(job["deadline"], now + 2 * AGAIN_AFTER)
                 if all(tried.get(n, [0])[0] >= TRIES for n in candidates(job, settings, state["off"])):
@@ -464,7 +563,8 @@ class Connection:
                     return True
             elif op == "done":
                 code = message["code"]
-                leave(self.store, state, job, message.get("what") or ("ended" if code == 0 else "failed"), now, code)
+                what = message.get("what") or ("ended" if code == 0 else "failed")
+                leave(self.store, state, job, what, now, code, message.get("left", False))
                 give_turns(self.store, state, settings, now)
                 return True
         return False
@@ -482,7 +582,7 @@ def answer(store: Store, message: dict) -> dict:
         if op == "finish":
             job = jobs.get(message["id"])
             if job:
-                leave(store, state, job, message["what"], now, message.get("code"))
+                leave(store, state, job, message["what"], now, message.get("code"), message.get("left", False))
         elif op == "probed":
             note_probe(state, message["results"], settings, now)
         elif op in ("on", "off"):
@@ -536,7 +636,8 @@ def snapshot(state: dict, settings: Settings, turn: object, now: float) -> dict:
         machines.append({
             "name": name, "off": name in state["off"], "up": seen.get("up"), "age": now - seen["at"] if seen.get("at") else None,
             "cores": m["cores"] or seen.get("cores"), "keep": m["keep"], "booked": sum(j["cores"] for j in there),
-            "other": seen.get("other"), "mem_free": seen.get("mem_free"), "mem_total": seen.get("mem_total"),
+            "other": seen.get("other"), "stall": seen.get("stall"), "net": seen.get("net"), "took": seen.get("took"),
+            "mem_free": seen.get("mem_free"), "mem_total": seen.get("mem_total"),
             "disk_free": seen.get("disk_free"),
             "disk_total": seen.get("disk_total"), "card": seen.get("card"), "kept": turn.kept.get(name),
         })  # fmt: skip

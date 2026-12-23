@@ -57,6 +57,14 @@ def machine_text(m: dict) -> str:
         parts.append(f"disk nearly full: {m['disk_free']:g} GB left")
     if m["card"]:
         parts.append(f"graphics card {m['card']['busy']:.0f}% busy, {m['card']['free']:g} GB free")
+    stall = m.get("stall") or {}
+    for what, words in (("disk", "disk"), ("mem", "memory")):
+        if stall.get(what, 0) >= 5:
+            parts.append(f"stood still {stall[what]:.0f}% of the time waiting for its {words}")
+    if max(m.get("net") or [0]) >= 5:
+        parts.append(f"network {m['net'][0]:g} MB/s in, {m['net'][1]:g} out")
+    if (m.get("took") or 0) >= 6:
+        parts.append(f"answers slowly ({m['took']:.0f} s)")
     if m["age"] > 120:
         parts.append(f"measured {clock(m['age'])} ago")
     if m["kept"]:

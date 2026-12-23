@@ -10,4 +10,5 @@ Jobs start on several computers, so locks on the computer that starts them canno
 ## Consequences
 
 - Without a home configured, the computer you work on is the home, through the same code.
-- A lost connection looks like a dead job, so a place is kept for two minutes while `dibs` reconnects.
+- A lost connection looks like a dead job, so a place is kept for ten minutes while `dibs` reconnects. Time in which nobody reached the home does not count, and a job that is seen at work on its machine keeps its place longer.
+- When a network fails, everybody loses the connection at once. So a waiting job never starts because of that; it comes back with the time it has waited. A job tells the home about itself again if the home no longer knows it, and then the home gives out no places for 25 seconds, until it has heard who still runs.

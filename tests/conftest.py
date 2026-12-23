@@ -75,7 +75,7 @@ class Farm:
         drop = {"DIBS_JOB", "DIBS_HOME", "DIBS_PROJECT"}
         self.env = {k: v for k, v in os.environ.items() if k not in drop} | {
             "DIBS_SSH": str(ssh), "DIBS_STATE": str(tmp / "state"), "DIBS_CONFIG": str(tmp / "config"),
-            "DIBS_AGAIN_AFTER": "0.5",
+            "DIBS_AGAIN_AFTER": "0.5", "DIBS_PATIENCE": "0.5",
         }  # fmt: skip
         self.started: list[subprocess.Popen] = []
 

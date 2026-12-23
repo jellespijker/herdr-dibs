@@ -12,6 +12,10 @@ from .settings import Settings
 FRESH = 120.0  # a measurement older than this is not trusted
 LARGE_AFTER = 300.0  # after this wait a job gets a machine kept free for it
 LATE_AFTER = 1800.0  # after this wait nothing goes before it on that machine any more: without this a job can wait for ever
+DISK_STALLS = 30.0  # % of the last minute that a machine stood still waiting for its disk: it gets no new jobs
+MEM_STALLS = 10.0  # the same for memory: it is moving memory to disk and back
+SLOW_ANSWER = 6.0  # seconds; measuring takes one or two, so the network or the machine is in trouble: others are chosen first
+SLOW_COSTS = 0.5
 KNOWN = 3  # so many times the same work must have run before its duration counts
 TRIES = 2  # how often a job tries a machine that its script cannot reach
 AGAIN_AFTER = float(os.environ.get("DIBS_AGAIN_AFTER", 45))  # seconds between those; tests shorten it
@@ -86,6 +90,11 @@ def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings
         return "not checked yet", 0.0
     if not measured["up"]:
         return "it does not answer", 0.0
+    stall = measured.get("stall") or {"disk": 0.0, "mem": 0.0}
+    if stall["mem"] >= MEM_STALLS:
+        return "it is short of memory", 0.0
+    if stall["disk"] >= (DISK_STALLS / 3 if req["alone"] else DISK_STALLS):  # a slow disk spoils a measurement sooner
+        return "its disk cannot keep up", 0.0
     total = m["cores"] or measured["cores"]
     room = total - m["keep"]
     cores = room if req["cores"] == "all" else req["cores"]
@@ -120,7 +129,8 @@ def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings
         return "too little free disk", 0.0
     if req["vram"] and req["vram"] > measured["card"]["free"] - sum(j["vram"] for j in newer):
         return "too little free graphics memory", 0.0
-    return "", (booked + other + cores) / total + m["avoid"]
+    slow = SLOW_COSTS if measured.get("took", 0) >= SLOW_ANSWER else 0.0
+    return "", (booked + other + cores) / total + m["avoid"] + slow
 
 
 def rank(job: dict) -> int:
@@ -166,7 +176,8 @@ def calm(measured: dict | None) -> dict | None:
     if not measured or not measured["up"]:
         return measured
     card = measured.get("card")
-    return {**measured, "other": 0.0, "mem_free": measured["mem_total"], "card": card and {**card, "busy": 0, "free": card["total"]}}
+    card = card and {**card, "busy": 0, "free": card["total"]}
+    return {**measured, "other": 0.0, "stall": None, "mem_free": measured["mem_total"], "card": card}
 
 
 def work(job: dict) -> str:

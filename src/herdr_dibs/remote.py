@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
@@ -16,6 +17,12 @@ echo "cores $(nproc)"
 echo "cpu $a $b"
 awk '/^MemTotal/{print "mem_total", $2} /^MemAvailable/{print "mem_free", $2}' /proc/meminfo
 echo "disk_free $(df -Pk "$HOME" | awk 'NR==2{print $4, $2}')"
+sed 's/:/ /' /proc/net/dev | awk 'NR > 2 && $1 !~ /^(lo|docker|veth|br-|virbr|tailscale|tun|wg)/ {r += $2; t += $10}
+  END {printf "net %.0f %.0f\n", r, t}'
+# The share of the last minute in which everything stood still, waiting for the disk or for memory.
+for r in io memory; do
+  sed -n "s/^full avg10=[0-9.]* avg60=\([0-9.]*\).*/stall_$r \1/p" "/proc/pressure/$r" 2>/dev/null
+done
 # nvidia-smi can be there while its driver is not, on a computer with two cards for example.
 card=$(timeout 5 nvidia-smi --query-gpu=utilization.gpu,memory.free,memory.total --format=csv,noheader,nounits 2>/dev/null |
   head -1 | sed 's/,//g' | grep -E '^[0-9]+ [0-9]+ [0-9]+ *$')
@@ -114,6 +121,15 @@ def script(host: str, text: str, *args: str, timeout: float = 20) -> str | None:
     return r.stdout if r.returncode == 0 or r.stdout else None
 
 
+def measure(host: str) -> dict | None:
+    """One machine, and how long it took to answer: a slow network or a computer that is too busy shows there first."""
+    began = time.monotonic()
+    seen = parse_probe(script(host, PROBE))
+    if seen:
+        seen["took"] = round(time.monotonic() - began, 1)
+    return seen
+
+
 def parse_probe(text: str | None) -> dict | None:
     rows = {line.split(" ", 1)[0]: line.split(" ")[1:] for line in (text or "").splitlines() if " " in line}
     try:
@@ -134,6 +150,14 @@ def parse_probe(text: str | None) -> dict | None:
         out["card"] = {"busy": busy, "free": round(free / 1024, 1), "total": round(whole / 1024, 1)}
     except (KeyError, ValueError):
         pass
+    try:
+        out["moved"] = [int(x) for x in rows["net"][:2]]  # bytes in and out since it was started
+    except (KeyError, ValueError):
+        pass
+    try:
+        out["stall"] = {"disk": float(rows["stall_io"][0]), "mem": float(rows["stall_memory"][0])}
+    except (KeyError, ValueError):
+        pass  # an older kernel does not tell
     out["jobs"] = {}
     for line in (text or "").splitlines():
         words = line.split()
@@ -147,8 +171,7 @@ def probe(hosts: dict[str, str]) -> dict[str, dict | None]:
     if not hosts:
         return {}
     with ThreadPoolExecutor(max_workers=len(hosts)) as pool:
-        texts = pool.map(lambda host: script(host, PROBE), hosts.values())
-        return dict(zip(hosts, map(parse_probe, texts), strict=True))
+        return dict(zip(hosts, pool.map(measure, hosts.values()), strict=True))
 
 
 def tidy(host: str, job: str) -> None:
@@ -156,7 +179,6 @@ def tidy(host: str, job: str) -> None:
     script(host, SWEEP, job, "tidy", timeout=30)
 
 
-def sweep(host: str, job: str) -> int:
-    """Ends every process of this job there and removes its folder; returns how many it signalled."""
-    out = script(host, SWEEP, job, "all", timeout=30)
-    return int(out) if out and out.strip().isdigit() else 0
+def sweep(host: str, job: str) -> bool:
+    """Ends every process of this job there and removes its folder. False when that machine could not be reached."""
+    return script(host, SWEEP, job, "all", timeout=30) is not None

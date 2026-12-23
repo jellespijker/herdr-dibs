@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import queue
@@ -18,12 +19,16 @@ import time
 from pathlib import Path
 
 from . import PROTOCOL
-from .model import EXIT_NO_HOME, EXIT_UNREACHABLE, GRACE, DibsError
-from .remote import JOB_DIR, PROBE, clean_env, parse_probe, probe, script, ssh_command, sweep, tidy
-from .settings import home_name, remember_devices
+from .model import EXIT_FULL, EXIT_NO_HOME, EXIT_UNREACHABLE, GRACE, DibsError, clock
+from .remote import JOB_DIR, clean_env, measure, probe, ssh_command, sweep, tidy
+from .settings import home_name, remember_devices, state_dir
 
 HOME_PROGRAM = "~/.local/share/herdr-dibs/dibs.pyz"
 OFFLINE = "offline"
+PATIENCE = float(os.environ.get("DIBS_PATIENCE", 120))  # seconds a new job waits for a home that was there a moment ago
+SEEN_LATELY = 900.0
+OFFLINE_JOBS = 2  # so many at once from this computer without a place
+UNREACHED = 255  # what ssh says when it loses its machine
 
 
 REFUSED = re.compile("reset by|closed by|kex_exchange|Permission denied|Broken pipe")
@@ -59,7 +64,7 @@ class Home:
         hello: queue.Queue = queue.Queue()
         threading.Thread(target=self._read, args=(hello,), daemon=True).start()
         try:
-            first = hello.get(timeout=12)
+            first = hello.get(timeout=25)  # a home that is very busy starts slowly; giving up and trying again makes it busier
         except queue.Empty:
             first = None
         if not first:
@@ -69,6 +74,7 @@ class Home:
         if first.get("protocol") != PROTOCOL:
             self.close()
             raise NoHome("it has another version of dibs; run: dibs install-home")
+        note_contact()
 
     def _read(self, hello: queue.Queue) -> None:
         for n, line in enumerate(self.process.stdout):
@@ -102,19 +108,38 @@ class Home:
             self.process.kill()
 
 
-def connect(inbox: queue.Queue | None = None, patience: float = 30.0) -> Home:
+def note_contact() -> None:
+    try:
+        state_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+        (state_dir() / "contact").touch()
+    except OSError:
+        pass
+
+
+def seen_lately() -> bool:
+    try:
+        return time.time() - (state_dir() / "contact").stat().st_mtime < SEEN_LATELY
+    except OSError:
+        return False
+
+
+def connect(inbox: queue.Queue | None = None, patience: float = 30.0, broken: float = 0.0) -> Home:
     """A home that is there but refuses us gets another try: sshd shuts a computer out for a while after a failed login,
-    and drops connections when many start at once. A home that is really away is not waited for."""
-    until, pause, told = time.monotonic() + patience, 1.0, False
+    and drops connections when many start at once. A home that is really away is not waited for, unless it was there a
+    moment ago: then the network has a fault, and `broken` seconds may go by."""
+    began, pause, told = time.monotonic(), 1.0, False
+    lately = broken and seen_lately()
     while True:
         try:
             return Home(inbox)
         except NoHome as err:
             pause = min(pause * 2, 8.0) * random.uniform(0.7, 1.3)  # many of us may be waiting; do not come back together
-            if not REFUSED.search(str(err)) or time.monotonic() + pause > until:
+            refused = REFUSED.search(str(err))
+            most = max(patience if refused else 0.0, broken if lately else 0.0)
+            if time.monotonic() + pause > began + most:
                 raise
-            if not told and patience > 10:
-                say(f"the home refuses the connection for now ({err}); trying again for {patience:.0f} s")
+            if not told and most > 10:
+                say(f"the home {'refuses the connection' if refused else 'does not answer'} for now ({err}); trying again for {most:.0f} s")
             told = True
             time.sleep(pause)
 
@@ -174,22 +199,68 @@ class Run:
         self.asked_to_stop = 0
         self.spoke = False
         self.gave_75 = False
+        self.arrived = self.began = time.time()
+        self.until = self.arrived + self.job.get("asked", {}).get("wait", 900.0)  # the home tells the real one
+        self.over = self.entered = False
 
     # Without a home.
 
-    def offline(self, why: object) -> int:
+    def offline(self, why: object) -> int | None:
+        """The exit code of the job, or None when the home came back before it could start."""
         if not self.offline_ok:
             say(f"the home cannot be reached ({why}), and this job needs a device that someone else may be using. "
                 "Not started; --even-if-offline starts it anyway")  # fmt: skip
             return EXIT_NO_HOME
+        slot = self.offline_slot()
+        if slot is None:
+            return None if self.home else self.done(128 + self.asked_to_stop, "gave up") if self.asked_to_stop else self.no_place()
         say(f"the home cannot be reached ({why}); running without a place")
         self.start({"DIBS_JOB": OFFLINE})
         while True:
             kind, value = self.inbox.get()
             if kind == "exit":
+                slot.close()
                 return value
             if kind == "signal":
                 self.child.send_signal(value)
+
+    def offline_slot(self) -> object | None:
+        """Nobody keeps the line now, so this computer starts only a few at once: all jobs of all agents together would
+        bring the machines down. None: the home is back, or somebody stopped us, or the wait is over."""
+        tried, told = time.time(), False
+        while time.time() < self.until:
+            for n in range(OFFLINE_JOBS):
+                try:
+                    state_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+                    lock = open(state_dir() / f"offline-{n}", "w")  # noqa: SIM115 - held until the job is done
+                except OSError:
+                    return open(os.devnull)  # noqa: SIM115 - nowhere to count: a fault of ours never stops the work
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return lock
+                except BlockingIOError:
+                    lock.close()
+            if not told:
+                told = True
+                say(f"the home cannot be reached and {OFFLINE_JOBS} jobs without a place run from this computer; waiting for one of them")
+            try:
+                kind, value = self.inbox.get(timeout=random.uniform(0.5, 1.5))
+                if kind == "signal":
+                    self.asked_to_stop = value
+                    return None
+            except queue.Empty:
+                pass
+            if time.time() - tried > 20:
+                try:
+                    self.home = Home(self.inbox)
+                    return None
+                except NoHome:
+                    tried = time.time()
+        return None
+
+    def no_place(self) -> int:
+        say(f"no place after {clock(time.time() - self.arrived)}: the home could not be reached")
+        return self.done(EXIT_FULL if self.full_code is None else self.full_code, "no place in time")
 
     # The job itself.
 
@@ -229,7 +300,7 @@ class Run:
             self.guard = None
 
     def begin(self, place: dict) -> None:
-        self.place = place
+        self.place, self.began = place, time.time()
         for old in place["sweeps"]:
             sweep(place["ssh"], old)
         if self.spoke:
@@ -251,8 +322,7 @@ class Run:
 
     def measure(self, machines: dict[str, str]) -> None:
         def one(name: str, host: str) -> None:
-            result = parse_probe(script(host, PROBE))
-            self.inbox.put(("probed", {name: result}))
+            self.inbox.put(("probed", {name: measure(host)}))
 
         for name, host in machines.items():
             threading.Thread(target=one, args=(name, host), daemon=True).start()
@@ -264,11 +334,13 @@ class Run:
             if signal.getsignal(sig) != signal.SIG_IGN:  # nohup and background shells ignore some on purpose
                 signal.signal(sig, lambda number, _frame: self.inbox.put(("signal", number)))
         try:
-            self.home = connect(self.inbox)
+            self.home = connect(self.inbox, broken=PATIENCE)
         except NoHome as err:
-            return self.offline(err)
+            code = self.offline(err)
+            if code is not None:
+                return code
         self.home.send(op="submit", job=self.job)
-        lost_at = 0.0
+        self.entered = True
         pinged = time.time()
         while True:
             try:
@@ -278,16 +350,13 @@ class Run:
             if time.time() - pinged > 15 and self.home:
                 pinged = time.time()
                 self.home.send(op="ping")
+            if not self.home and not self.child and time.time() > self.until:
+                return self.no_place()
             if kind == "lost" and value is self.home:
                 self.home = None
-                lost_at = time.time()
-                threading.Thread(target=self.reattach, args=(lost_at + GRACE,), daemon=True).start()
+                threading.Thread(target=self.reattach, daemon=True).start()
             elif kind == "back":
-                self.home, lost_at = value, 0.0
-                if not value:
-                    if not self.child:
-                        return self.offline("the connection was lost")
-                    say("the home stayed away; the job goes on without a place")
+                self.home = value
             elif kind == "probed" and self.home:
                 self.home.send(op="probed", results=value)
             elif kind == "signal":
@@ -312,22 +381,34 @@ class Run:
                 if code is not None:
                     return code
 
-    def reattach(self, until: float) -> None:
-        while time.time() < until:
+    def reattach(self) -> None:
+        """As long as we are here. A job that waits never starts because of this: when the network fails, all jobs in line
+        lose their connection at once, and together they would bring the machines down."""
+        pause = 1.0
+        while not self.over:
+            time.sleep(random.uniform(0.2, 1.0) * pause)  # not all at the same moment
+            pause = min(pause * 1.6, 15.0)
             try:
                 home = Home(self.inbox)
             except NoHome:
-                time.sleep(3)
                 continue
-            home.send(op="attach", id=self.job["id"])
+            if self.over:
+                home.close()
+                return
+            now = time.time()
+            message = {"waited": max(0.0, (self.began if self.child else now) - self.arrived)}
+            if self.child:
+                message |= {"ran": now - self.began, "place": {k: self.place[k] for k in ("machine", "devices", "cores")}}
+            home.send(op="attach", id=self.job["id"], job=self.job, **message)
             self.inbox.put(("back", home))
             return
-        self.inbox.put(("back", None))
 
     def heed(self, event: dict) -> int | None:
         ev = event["ev"]
         if ev == "line":
-            remember_devices(event.get("devices"))
+            if event.get("devices") is not None:
+                remember_devices(event["devices"])
+            self.until = time.time() + event.get("wait", self.until - time.time())
         elif ev == "probe":
             self.measure(event["machines"])
         elif ev == "waiting":
@@ -342,16 +423,16 @@ class Run:
         elif ev == "end" and not self.child:
             say("taken out of the line from the panel")
             return self.done(128 + signal.SIGTERM, "killed")
-        elif ev == "alone":
+        elif ev == "alone" and not self.child:
             say(f"{event['text']}; running without a place")
             self.home.close()
             self.home = None
             os.execvpe(self.command[0], self.command, {**os.environ, "DIBS_JOB": OFFLINE})
-        elif ev == "gone" and not self.child:
-            return self.offline("it forgot this job")
         elif ev == "error":
+            if self.child:
+                return None  # it goes on; reattach follows
             say(event["text"])
-            return None if self.child else event["code"]  # a running job goes on; reattach follows
+            return event["code"]
         elif ev == "full":
             say(event["text"])
             if self.gave_75:
@@ -360,33 +441,46 @@ class Run:
         return None
 
     def done(self, code: int, what: str) -> int:
+        self.over = True
+        left = False
         if self.child and self.place:
-            for host in {"", self.place["ssh"]}:
-                tidy(host, self.job["id"])
+            tidy("", self.job["id"])
+            if self.place["ssh"] and code in (UNREACHED, EXIT_UNREACHABLE):  # it may still run there, beside the next job
+                left = not sweep(self.place["ssh"], self.job["id"])
+            elif self.place["ssh"]:
+                tidy(self.place["ssh"], self.job["id"])
         self.dismiss_guard()
         if self.home:
-            self.home.send(op="done", code=code, what=what)
+            self.home.send(op="done", code=code, what=what, left=left)
             self.home.close()
-        if not self.home or self.home.process.poll() != 0:  # it may not have heard us; say it again over a new connection
+        if self.entered and (not self.home or self.home.process.poll() != 0):  # it may not have heard us: say it again
+            news = {"id": self.job["id"], "what": what or ("ended" if code == 0 else "failed"), "code": code, "left": left}
             try:
-                ask(op="finish", id=self.job["id"], what=what or ("ended" if code == 0 else "failed"), code=code)
-            except (NoHome, DibsError):
-                pass
+                ask(op="finish", **news)
+            except (NoHome, DibsError):  # the script goes on; somebody else keeps trying
+                subprocess.Popen([*own_program(), "_finish", json.dumps(news)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, env=clean_env(), start_new_session=True)  # fmt: skip
         return code
+
+
+def finish(news: dict) -> int:
+    """Tells the home that a job is over, for as long as it keeps the place."""
+    until, pause = time.time() + GRACE, 2.0
+    while time.time() < until:
+        try:
+            ask(op="finish", **news)
+            return 0
+        except (NoHome, DibsError):
+            time.sleep(random.uniform(0.5, 1.0) * pause)
+            pause = min(pause * 1.6, 20.0)
+    return 1
 
 
 def guard(job: str, host: str) -> int:
     """Runs only when `dibs run` was killed: ends the job here and on its machine, then frees the place."""
     sweep("", job)
-    if host:
-        sweep(host, job)
-    for _ in range(3):
-        try:
-            ask(op="finish", id=job, what="killed", code=128 + signal.SIGKILL)
-            break
-        except (NoHome, DibsError):
-            time.sleep(5)
-    return 0
+    left = bool(host) and not sweep(host, job)
+    return finish({"id": job, "what": "killed", "code": 128 + signal.SIGKILL, "left": left})
 
 
 def inside(command: list[str], needs_device: bool) -> int:
@@ -411,7 +505,7 @@ class Hold:
         self.job = {"id": secrets.token_hex(6), "from": socket.gethostname(), **job}
 
     def run(self) -> int:
-        home = Home()
+        home = connect(broken=PATIENCE)
         home.send(op="submit", job=self.job)
         while True:
             try:
