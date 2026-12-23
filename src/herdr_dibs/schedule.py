@@ -145,6 +145,15 @@ def candidates(job: dict, settings: Settings, off: list[str]) -> list[str]:
     return [n for n, m in settings.machines.items() if n not in off and (n in asked or (not job["on"] and not m["by_request"]))]
 
 
+def calm(measured: dict | None) -> dict | None:
+    """The same machine without what else happens there. A job keeps the machine that is kept free for it through a busy
+    moment: otherwise others slip in at every such moment, and a job for the whole machine never gets its turn."""
+    if not measured or not measured["up"]:
+        return measured
+    card = measured.get("card")
+    return {**measured, "other": 0.0, "mem_free": measured["mem_total"], "card": card and {**card, "busy": 0, "free": card["total"]}}
+
+
 def being_measured(measured: dict | None, now: float) -> bool:
     """Just asked, and nothing known: a moment's patience gives every machine a fair chance."""
     return bool(measured) and now - measured["at"] > FRESH and now - measured.get("asked", 0) < 1.2
@@ -174,7 +183,7 @@ def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict
             continue
         could = [n for n in candidates(job, settings, off) if n not in turn.kept
                  and fit(job, n, there(n), measured.get(n), settings, now)[0]
-                 and not fit(job, n, [], measured.get(n), settings, now)[0]]  # fmt: skip
+                 and not fit(job, n, [], calm(measured.get(n)) if n == job.get("kept") else measured.get(n), settings, now)[0]]  # fmt: skip
         fits_now = any(not fit(job, n, there(n), measured.get(n), settings, now)[0]
                        for n in candidates(job, settings, off) if n not in turn.kept)  # fmt: skip
         if could and not fits_now:

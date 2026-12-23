@@ -146,3 +146,14 @@ def test_somebodys_own_computer_takes_only_jobs_that_ask():
     assert not turn([job("a", on=["big"])], s, measured).grants
     alone = settings('[machines.desk]\nssh = "desk"\nby_request = true\n')
     assert "no machine can do this" in impossible(job("a"), alone) and not impossible(job("a", also=["desk"]), alone)
+
+
+def test_a_machine_stays_kept_through_a_busy_moment():
+    s = settings('[machines.one]\nssh = "x"\ncores = 16\n')
+    busy = running(job("r"), "one", s)
+    late, small = job("t", "time", since=0, kept="one"), job("n", since=900)
+    for moment in ({"other": 9}, {"card": {"busy": 90, "free": 0.1, "total": 8}}, {"mem_free": 1}):
+        result = turn([busy, late, small], s, {"one": seen(**moment)})
+        assert result.kept == {"one": "t"} and not result.grants, moment
+    first = turn([busy, {**late, "kept": ""}, small], s, {"one": seen(other=9)})
+    assert not first.kept  # a machine that somebody else uses is not taken out of the line for it
