@@ -202,3 +202,72 @@ def test_urgent_jobs_take_turns_between_projects_too():
     urgent = {"why": "x", "at": NOW}
     jobs = [job(f"a{n}", project="a", since=n, urgent=urgent) for n in range(3)] + [job("b", project="b", since=9, urgent=urgent)]
     assert turn(jobs, off=["big", "small"]).line == ["a0", "b", "a1", "a2"]
+
+
+ONE = "[machines.one]\nssh='one'\ncores=16\nmax={ ai=1, browser=2 }\n"
+
+
+def test_an_emptied_machine_goes_to_the_job_it_was_emptied_for():
+    s = settings(ONE)
+    late, first = job("t", "time", project="b", since=0, kept="one"), job("n", project="a", since=900)
+    t = turn([first, late], s, {"one": seen()}, used={"a": 1, "b": 9})
+    assert t.line == ["n"] and t.grants == [("t", "one", [])]
+
+
+def test_the_next_job_for_a_whole_machine_follows_at_once():
+    """A machine that such a job just left is empty already; it had no time to keep it free before."""
+    s = settings(ONE)
+    t = turn([job("n", project="a", since=900), job("t", "time", project="b")], s, {"one": seen()}, used={"a": 1, "b": 9})
+    assert t.grants == [("t", "one", [])]
+
+
+def test_a_large_job_that_waits_for_a_device_keeps_no_empty_machine():
+    s = settings(ONE + "[devices.left]\nlabels=['printer']\n")
+    has = {**running(job("d"), "one", s), "devices": ["left"], "machine": "", "cores": 0}
+    waits = job("t", "time", on_devices=["left"])
+    assert turn([has, waits, job("n", since=900)], s, {"one": seen()}).grants == [("n", "one", [])]
+
+
+@pytest.mark.parametrize(
+    ("other", "passes"),
+    [
+        (job("n", since=900), True),  # room beside it
+        (job("n", since=900, asked={"cores": 16}), False),  # takes the cores it needs
+        (job("a2", "ai", since=900), False),  # takes the place it waits for
+    ],
+)
+def test_a_kept_machine_is_closed_only_to_jobs_in_the_way(other: dict, passes: bool):
+    s = settings(ONE)
+    jobs = [running(job("a", "ai"), "one", s), job("k", "ai"), other]
+    t = turn(jobs, s, {"one": seen()})
+    assert t.kept == {"one": "k"} and bool(t.grants) == passes
+
+
+def test_a_job_for_the_whole_machine_lets_nobody_pass():
+    s = settings(ONE)
+    t = turn([running(job("r"), "one", s), job("t", "time"), job("n", since=900)], s, {"one": seen()})
+    assert t.kept == {"one": "t"} and t.grants == []
+
+
+def test_who_may_pass_never_delays_the_job_that_waits():
+    """Whatever mix of jobs has left: if the keeper would fit without the job that passed, it also fits beside it."""
+    from itertools import combinations, product
+
+    from herdr_dibs.schedule import fit, leaves_room
+
+    s, m, cases = settings(ONE), seen(card={"busy": 5, "free": 8, "total": 8}), 0
+    m["mem_free"] = m["mem_total"]
+    sizes = [("node", 1), ("node", 7), ("browser", 2), ("ai", 1), ("build", 10)]
+    for a, b, c, k, p in product(sizes, repeat=5):
+        there = [running(job(f"r{n}", x[0], asked={"cores": x[1]}), "one", s) for n, x in enumerate((a, b, c))]
+        there = [{**j, "started": NOW - 60} for j in there]
+        keeper, passer = job("k", k[0], asked={"cores": k[1]}), job("p", p[0], asked={"cores": p[1]})
+        if not leaves_room(passer, keeper, there, "one", s, m):
+            continue
+        cases += 1
+        beside = running(passer, "one", s)
+        for size in range(4):
+            for left in combinations(there, size):
+                if not fit(keeper, "one", list(left), m, s, NOW)[0]:
+                    assert not fit(keeper, "one", [*left, beside], m, s, NOW)[0], (a, b, c, k, p)
+    assert cases > 100

@@ -189,6 +189,27 @@ def slips_by(job: dict, keeper: dict, there: list[dict], times: dict[str, list[f
     return 1.25 * max(mine) <= last
 
 
+def leaves_room(job: dict, keeper: dict, there: list[dict], name: str, settings: Settings, measured: dict) -> bool:
+    """A job may use a machine that is kept free when the keeper still has its place beside it, whoever leaves first."""
+    m, needs = settings.machines[name], requirements(keeper, settings, name)
+    mine = running_part(job, name, [], settings, measured, 0.0)
+    if needs["alone"] or mine["alone"] or (m["jobs"] and len(there) + 2 > m["jobs"]):
+        return False
+    freed = {"cores": 0.0, "mem": 0.0, "vram": 0.0}
+    for kind in {keeper["base"], keeper["kind"]} & set(m["max"]):
+        same = [j for j in there if kind in (j["base"], j["kind"])]
+        if kind in (job["base"], job["kind"]) and len(same) + 2 > m["max"][kind]:
+            return False
+        must = max(0, len(same) + 1 - m["max"][kind])  # so many of this kind leave before the keeper can start
+        for what in freed:
+            freed[what] = max(freed[what], sum(sorted(j[what] for j in same)[:must]))
+    total = m["cores"] or measured["cores"]
+    wants = {**needs, "cores": total - m["keep"] if needs["cores"] == "all" else needs["cores"]}
+    have = {"cores": total - max(m["keep"], measured["other"]), "mem": measured["mem_total"],
+            "vram": (measured.get("card") or {"total": 0.0})["total"]}  # fmt: skip
+    return all(wants[w] + mine[w] + sum(j[w] for j in there) - freed[w] <= have[w] for w in freed)
+
+
 def being_measured(measured: dict | None, now: float) -> bool:
     """Just asked, and nothing known: a moment's patience gives every machine a fair chance."""
     return bool(measured) and now - measured["at"] > FRESH and now - measured.get("asked", 0) < 1.2
@@ -216,13 +237,17 @@ def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict
     for job in sorted(order, key=lambda j: (rank(j), j["since"])):
         if (rank(job) == 2 and now - job["since"] < LARGE_AFTER) or not wants_machine(job, settings):
             continue
-        could = [n for n in candidates(job, settings, off) if n not in turn.kept
-                 and fit(job, n, there(n), measured.get(n), settings, now)[0]
+        req = requirements(job, settings)
+        # Emptying a machine takes long. So a job that needs all of it keeps it also at the moment it is empty: otherwise
+        # the first in line takes it in that same moment, and the emptying starts again.
+        whole = (req["alone"] or req["cores"] == "all") \
+            and free_devices(job, split_needs(req, settings)[0], jobs, settings, set(off)) is not None
+        busy = {n: bool(fit(job, n, there(n), measured.get(n), settings, now)[0]) for n in candidates(job, settings, off)}
+        could = [n for n in busy if n not in turn.kept and (whole or busy[n])
                  and not fit(job, n, [], calm(measured.get(n)) if n == job.get("kept") else measured.get(n), settings, now)[0]]  # fmt: skip
-        fits_now = any(not fit(job, n, there(n), measured.get(n), settings, now)[0]
-                       for n in candidates(job, settings, off) if n not in turn.kept)  # fmt: skip
-        if could and not fits_now:
-            turn.kept[min(could, key=lambda n: (n != job.get("kept"), len(there(n)), sum(j["cores"] for j in there(n))))] = job["id"]
+        if could and (whole or all(busy[n] for n in busy if n not in turn.kept)):
+            first = min(could, key=lambda n: (busy[n], n != job.get("kept"), len(there(n)), sum(j["cores"] for j in there(n))))
+            turn.kept[first] = job["id"]
 
     for job in order:
         req = requirements(job, settings)
@@ -239,12 +264,12 @@ def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict
             best: tuple[float, str] | None = None
             why = {}
             for name in candidates(job, settings, off):
-                keeper = jobs.get(turn.kept.get(name, job["id"]))
-                if keeper and keeper["id"] != job["id"] and rank(keeper) <= rank(job) \
-                        and not slips_by(job, keeper, there(name), times or {}, settings, now):
-                    why[name] = "kept free for a job that " + ("goes first" if rank(keeper) < 2 else "waited longer")
-                    continue
                 reason, score = fit(job, name, there(name), measured.get(name), settings, now)
+                keeper = jobs[turn.kept.get(name, job["id"])]
+                if not reason and keeper["id"] != job["id"] and keeper["status"] == "waiting" and rank(keeper) <= rank(job) \
+                        and not leaves_room(job, keeper, there(name), name, settings, measured[name]) \
+                        and not slips_by(job, keeper, there(name), times or {}, settings, now):
+                    reason = "kept free for a job that " + ("goes first" if rank(keeper) < 2 else "waited longer")
                 if reason:
                     why[name] = reason
                 elif best is None or score < best[0]:
