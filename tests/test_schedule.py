@@ -271,3 +271,10 @@ def test_who_may_pass_never_delays_the_job_that_waits():
                 if not fit(keeper, "one", list(left), m, s, NOW)[0]:
                     assert not fit(keeper, "one", [*left, beside], m, s, NOW)[0], (a, b, c, k, p)
     assert cases > 100
+
+
+def test_a_machine_kept_for_a_later_job_does_not_stop_an_older_one():
+    s = settings(ONE)
+    jobs = [running(job("r"), "one", s), job("t", "time", since=300), job("old", since=0), job("young", since=900)]
+    t = turn(jobs, s, {"one": seen()})
+    assert t.kept == {"one": "t"} and t.grants == [("old", "one", [])]

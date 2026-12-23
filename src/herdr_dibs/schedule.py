@@ -266,7 +266,8 @@ def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict
             for name in candidates(job, settings, off):
                 reason, score = fit(job, name, there(name), measured.get(name), settings, now)
                 keeper = jobs[turn.kept.get(name, job["id"])]
-                if not reason and keeper["id"] != job["id"] and keeper["status"] == "waiting" and rank(keeper) <= rank(job) \
+                if not reason and keeper["id"] != job["id"] and keeper["status"] == "waiting" \
+                        and (rank(keeper), keeper["since"]) < (rank(job), job["since"]) \
                         and not leaves_room(job, keeper, there(name), name, settings, measured[name]) \
                         and not slips_by(job, keeper, there(name), times or {}, settings, now):
                     reason = "kept free for a job that " + ("goes first" if rank(keeper) < 2 else "waited longer")

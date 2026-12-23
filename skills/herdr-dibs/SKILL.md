@@ -145,7 +145,8 @@ The label is visible to all, so no secrets in it. In a temporary copy of a proje
 
 Projects take turns; within a project the oldest job goes first. A job that has waited 5 minutes and fits nowhere (an urgent one:
 at once) gets one machine **kept free** for it, or large jobs would never start. `dibs status` shows this as "kept free for ID",
-and as "kept free for a job that waited longer" at the jobs that wait for it. On such a machine:
+and as "kept free for a job that waited longer" at the jobs that wait for it. It never stops a job that has waited longer itself.
+On such a machine:
 
 - Your job may still start if the other one has its place beside it. So a small `node` job passes a `browser` job that waits for a
   browser place, but another `browser` job does not.
