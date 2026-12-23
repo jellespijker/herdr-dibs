@@ -252,3 +252,14 @@ def test_a_place_is_reclaimed_when_its_computer_is_gone(farm: Farm):
     assert farm.dibs("run", "--on", "small", "--", "echo", "next").stdout == "next\n"
     assert gone(left, 3)
     assert farm.status()["failures"][0]["what"] == "connection lost"
+
+
+def test_a_waiting_job_that_was_killed_gets_no_place(farm: Farm):
+    farm.dibs("off", "big", "small")
+    p = farm.start("run", "--label", "dead", "--", "true")
+    farm.until(lambda s: s["waiting"])
+    p.kill()
+    farm.until(lambda s: s["waiting"][0]["lost"])
+    farm.dibs("on", "small")
+    assert farm.dibs("run", "--on", "small", "--wait", "1s", "--", "echo", "alive").stdout == "alive\n"
+    assert farm.status()["running"] == []

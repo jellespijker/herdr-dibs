@@ -4,5 +4,5 @@
   "title": "Dibs",
   "focusable": true,
   "palette": [{ "title": "Machines: who runs what", "command": "mod.open", "args": { "name": "herdr-dibs" }, "words": "dibs queue printer busy waiting", "group": "Dibs" }],
-  "overlay": { "kind": "window", "width": 760, "height": 620, "key": "herdr-dibs" }
+  "overlay": { "kind": "window", "width": 760, "height": 740, "key": "herdr-dibs" }
 }

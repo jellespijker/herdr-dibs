@@ -78,7 +78,7 @@ class Settings:
             sizes = {k: v for k, v in amounts({k: m[k] for k in ("mem", "vram") if k in m}, where).items()}
             self.machines[name] = {
                 "ssh": "", "hostname": "", "cores": 0, "keep": 0, "max": {}, "never": [], "jobs": 0,
-                "avoid": 0.0, "quiet_card": 40, **m, **sizes, "labels": _labels(m.get("labels", []), where),
+                "avoid": 0.0, "quiet_card": 25, **m, **sizes, "labels": _labels(m.get("labels", []), where),
                 "kinds": {k: amounts(v, f"{where}.kinds.{k}") for k, v in m.get("kinds", {}).items()},
             }  # fmt: skip
         for name, d in raw.get("devices", {}).items():
@@ -95,7 +95,7 @@ class Settings:
             here = host if NAME.match(host) else "here"
             self.machines[here] = {
                 "ssh": "", "hostname": host, "cores": 0, "keep": 0, "max": {}, "never": [], "jobs": 0,
-                "avoid": 0.0, "quiet_card": 40, "labels": [], "kinds": {},
+                "avoid": 0.0, "quiet_card": 25, "labels": [], "kinds": {},
             }  # fmt: skip
 
     @classmethod

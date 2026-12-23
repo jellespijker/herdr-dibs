@@ -195,7 +195,7 @@ def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict
                 turn.why[job["id"]] = f"{home} has its earlier build and may be free soon"
                 continue
             if not best:
-                turn.why[job["id"]] = "; ".join(f"{n}: {r}" for n, r in why.items()) or "no machine is in use for this"
+                turn.why[job["id"]] = "; ".join(f"{n}: {r}" for n, r in why.items()) or "every machine for this is paused"
                 continue
             machine = best[1]
         turn.grants.append((job["id"], machine, devices))

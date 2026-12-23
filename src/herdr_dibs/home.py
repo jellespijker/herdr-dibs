@@ -110,7 +110,8 @@ def reap(store: Store, state: dict, now: float) -> None:
 
 def give_turns(store: Store, state: dict, settings: Settings, now: float) -> object:
     reap(store, state, now)
-    turn = schedule(settings, state["jobs"], state["machines"], state["used"], state["sticky"], state["off"], now)
+    present = {i: j for i, j in state["jobs"].items() if not (j["status"] == "waiting" and "lost" in j)}
+    turn = schedule(settings, present, state["machines"], state["used"], state["sticky"], state["off"], now)
     for n, (job_id, machine, devices) in enumerate(turn.grants):
         job = state["jobs"][job_id]
         job |= running_part(job, machine, devices, settings, state["machines"].get(machine), now)

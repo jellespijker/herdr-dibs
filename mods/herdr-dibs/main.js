@@ -26,7 +26,8 @@ export default class Dibs extends View {
     this.sure = null; // the job whose End was pressed once
     this.busy = false;
     if (checking()) return;
-    this.refresh(cx);
+    if (this.row) this.refresh(cx);
+    else this.dibs(cx, "seen"); // looking at the window is what clears the red
     cx.timer.every(this.row ? EVERY.row : EVERY.window, (cx) => {
       if (window()?.visible !== false) this.refresh(cx);
     });
@@ -58,9 +59,8 @@ export default class Dibs extends View {
     });
   }
 
-  open(cx) {
-    openOverlay({ mod: "herdr-dibs", kind: "window", key: "herdr-dibs", width: 760, height: 620 });
-    this.dibs(cx, "seen");
+  open() {
+    openOverlay({ mod: "herdr-dibs", kind: "window", key: "herdr-dibs", width: 760, height: 740 });
   }
 
   color(t, m) {
@@ -76,11 +76,11 @@ export default class Dibs extends View {
   // The small row: a dot per machine, how many jobs run and wait.
   renderRow(t, s) {
     const bad = Boolean(s?.error) || s?.new_failures > 0;
-    const words = !s ? "" : s.error ? "home not reached" : `${s.running.length} running${s.waiting.length ? `, ${s.waiting.length} waiting` : ""}`;
+    const words = !s ? "" : s.error ? "home not reached" : `${s.running.filter((j) => j.status === "running").length} running${s.waiting.length ? `, ${s.waiting.length} waiting` : ""}`;
     const tip = s?.error ?? (s?.new_failures ? `${s.new_failures} went wrong since you last looked` : "Who runs what on the shared machines");
     return h_flex().id("dibs-row").size_full().px(16).gap(9).items_center().border_t(1).border_color(t.border)
       .text_size(12).text_color(bad ? t.blocked : t.muted).cursor_pointer().hover((e) => e.bg(t.hover)).tooltip(tip)
-      .on_click((_e, cx) => this.open(cx))
+      .on_click(() => this.open())
       .child(h_flex().gap(5).items_center().children((s?.machines ?? []).map((m) => this.dot(this.color(t, m)))))
       .child(div().flex_1().min_w(0).truncate().child(words))
       .when(s?.new_failures > 0, (e) => e.child(div().flex_none().font_semibold().child(`${s.new_failures} failed`)));
@@ -120,7 +120,7 @@ export default class Dibs extends View {
   }
 
   about(m) {
-    if (m.off) return "out of use";
+    if (m.off) return "paused: gets no new jobs";
     if (m.up === null || m.up === undefined) return "not measured yet";
     if (!m.up) return "does not answer";
     const parts = [`${m.booked} of ${m.cores - m.keep} cores given`];
@@ -137,7 +137,7 @@ export default class Dibs extends View {
         .child(this.dot(color, 8))
         .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child(name))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(about))
-        .child(this.button(t, `use-${name}`, off ? "Take into use" : "Out of use", (_e, cx) => this.dibs(cx, off ? "on" : "off", name))))
+        .child(this.button(t, `use-${name}`, off ? "Resume" : "Pause", (_e, cx) => this.dibs(cx, off ? "on" : "off", name))))
       .children(jobs.map((j) => this.job(t, j, [this.end(t, j)]).pl(17)));
   }
 
@@ -156,7 +156,7 @@ export default class Dibs extends View {
         .children(s.machines.map((m) => this.place(t, m.name, this.color(t, m), this.about(m), m.off, on(m.name))))
         .children(s.devices.map((d) => {
           const users = s.running.filter((j) => j.devices.includes(d.name));
-          const about = d.off ? "out of use" : users.length ? "in use" : "free";
+          const about = d.off ? "paused: gets no new jobs" : users.length ? "in use" : "free";
           return this.place(t, d.name, d.off ? t.unknown : users.length ? t.working : t.idle, about, d.off, using(d.name));
         })))
       .child(this.heading(t, `Waiting: ${s.waiting.length || "nobody"}`))
