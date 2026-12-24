@@ -5,8 +5,9 @@ import tomllib
 import pytest
 
 from conftest import SETTINGS
-from herdr_dibs.schedule import grows, impossible, running_part, schedule
+from herdr_dibs.schedule import counts, grows, impossible, running_part, schedule
 from herdr_dibs.settings import Settings
+from herdr_dibs.view import cores_text
 
 NOW = 1_000_000.0
 
@@ -386,3 +387,27 @@ def test_memory_used_before_counts_only_where_there_is_ample():
     assert grows(job("n"), [4.0, 9.2, 7.0], s, have, []) == 9.2
     assert grows(job("n", on=["one"]), [9.2], s, have, []) == 0  # else it would wait for ever
     assert grows(job("n"), [], s, have, []) == 0
+
+
+def test_what_a_waiting_job_counts_for_on_each_machine():
+    s = settings("""
+        [machines.big]
+        kinds.build = { cores = 10 }
+        [machines.small]
+        kinds.build = { cores = 4 }
+        labels = ["compiler"]
+    """)
+    assert counts(job("a", "build"), s, []) == {"big": 10, "small": 4}
+    assert counts(job("a", "build"), s, ["big"]) == {"small": 4}
+    assert counts(job("a", "build", asked={"cores": 5}, on=["big"]), s, []) == {"big": 5}
+    assert counts(job("a", "build", asked={"needs": ["compiler"]}), s, []) == {"small": 4}
+
+
+@pytest.mark.parametrize(("known", "text"), [
+    ({"big": 5}, ", 5 cores"), ({"big": 1, "small": 1}, ", 1 core"), ({"big": 10, "small": 4}, ", 4 to 10 cores"),
+    ({"big": "all"}, ", a whole machine"), ({"big": "all", "small": 2}, ", 2 to all cores"), ({}, ""),
+])  # fmt: skip
+def test_the_line_says_for_how_many_cores_a_job_counts(known: dict, text: str):
+    assert cores_text({"status": "waiting", "cores": None, "counts": known}) == text
+    assert cores_text({"status": "waiting", "cores": None}) == ""  # a home of an earlier version
+    assert cores_text({"status": "running", "cores": 5, "counts": {}}) == ", 5 cores"

@@ -22,6 +22,7 @@ from .schedule import (
     TRIES,
     Turn,
     candidates,
+    counts,
     grows,
     impossible,
     rank,
@@ -680,6 +681,7 @@ def snapshot(state: dict, settings: Settings, turn: object, now: float) -> dict:
             "urgent": (j.get("urgent") or {}).get("why", ""), "spare": rank(j) == 3, "agent": j.get("agent", ""),
             "wait": j["deadline"] - j["since"] if j["status"] == "waiting" else None,
             "overdue": j["status"] == "running" and now - j["started"] > j["overdue"], "why": turn.why.get(j["id"], ""),
+            "counts": counts(j, settings, state["off"]) if j["status"] == "waiting" else {},
         }  # fmt: skip
 
     machines = []

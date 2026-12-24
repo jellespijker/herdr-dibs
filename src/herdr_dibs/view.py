@@ -33,6 +33,19 @@ def whom_to_ask(state: dict, job_id: str) -> str:
     return "\n".join(out)
 
 
+def cores_text(j: dict) -> str:
+    """For how many cores it counts, which may differ from machine to machine; "" from a home that does not say it."""
+    known = set((j.get("counts") or {}).values()) or ({j["cores"]} if j.get("cores") and j["status"] == "running" else set())
+    if not known:
+        return ""
+    if known == {"all"}:
+        return ", a whole machine"
+    numbers = sorted(n for n in known if n != "all")
+    most = "all" if "all" in known else f"{numbers[-1]:g}"
+    text = f"{numbers[0]:g}" if len(known) == 1 else f"{numbers[0]:g} to {most}"
+    return f", {text} core{'s' * (text != '1')}"
+
+
 def job_text(j: dict) -> str:
     label = f" ({j['label']})" if j["label"] else ""
     kind = f" {j['kind']}" if j["kind"] else ""
@@ -40,7 +53,7 @@ def job_text(j: dict) -> str:
     marks += " only when nobody else waits" if j.get("spare") and j["status"] == "waiting" else ""
     marks += f" URGENT: {j['urgent']}" if j["urgent"] else ""
     took = f"waited {clock(j['secs'])} of at most {clock(j['wait'])}" if j["wait"] else clock(j["secs"])
-    return f"{j['id'][:4]}  {j['project']}{label}{kind}, {took}, by {sender(j)}{marks}"
+    return f"{j['id'][:4]}  {j['project']}{label}{kind}{cores_text(j)}, {took}, by {sender(j)}{marks}"
 
 
 def machine_text(m: dict) -> str:

@@ -168,7 +168,8 @@ comes back by itself. Do not stop or restart it.
 `$DIBS_MACHINE`, `$DIBS_HOST` and `$DIBS_DIR` are empty. Let a script for heavy work stop there, so that it does not land on this
 computer: `[ "$DIBS_JOB" != offline ] || exit 75`.
 
-`dibs status` shows everything: for each waiting job how long it has waited, how long it waits at most, and which agent sent it.
+`dibs status` shows everything: for each waiting job for how many cores it counts, how long it has waited, how long it waits
+at most, and which agent sent it.
 The label is visible to all, so no secrets in it. In a temporary copy of a project, add
 `--project NAME`, or it counts as another project.
 

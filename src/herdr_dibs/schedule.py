@@ -192,6 +192,18 @@ def candidates(job: dict, settings: Settings, off: list[str]) -> list[str]:
     return [n for n, m in settings.machines.items() if n not in off and (n in asked or (not job["on"] and not m["by_request"]))]
 
 
+def counts(job: dict, settings: Settings, off: list[str]) -> dict[str, float | str]:
+    """For how many cores a waiting job counts on each machine that it may use."""
+    if not wants_machine(job, settings):
+        return {}
+    out = {}
+    for name in candidates(job, settings, off):
+        req = requirements(job, settings, name)
+        if set(split_needs(req, settings)[1]) <= set(settings.machines[name]["labels"]):
+            out[name] = req["cores"]
+    return out
+
+
 def calm(measured: dict | None) -> dict | None:
     """The same machine without what else happens there. A job keeps the machine that is kept free for it through a busy
     moment: otherwise others slip in at every such moment, and a job for the whole machine never gets its turn."""
