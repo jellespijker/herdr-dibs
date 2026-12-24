@@ -513,9 +513,10 @@ def test_a_job_on_my_own_computer_lets_my_programs_go_first(farm: Farm):
     r = farm.dibs("run", "--on", "mine", *few, "--", "sh", "-c", look, "sh", "$HOME %n")
     priority, words = r.stdout.splitlines()
     assert r.returncode == 7 and words == "$HOME $HOME %n"  # the command arrives as it was
-    assert priority in ("19", "0 1", "19 0")
+    mine = os.nice(0)  # the tests themselves may run at a low priority
+    assert priority in ("19", f"{mine} 1", "19 0")
     r = farm.dibs("run", "--on", "big", *few, "--", "sh", "-c", look)
-    assert r.stdout.split()[0] == "0"
+    assert r.stdout.split()[0] == str(mine)
     assert farm.dibs("run", "--on", "mine", *few, "--", "no-such-command").returncode == 127
 
 
