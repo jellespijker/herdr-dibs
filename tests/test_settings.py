@@ -72,3 +72,9 @@ def test_a_clone_on_this_computer_is_the_same_project(tmp_path: Path):
     assert project_of(tmp_path / "thing")[0] == "thing"
     git("-C", tmp_path / "thing", "remote", "set-url", "origin", tmp_path / "thing")
     assert project_of(tmp_path / "thing")[0] == "thing"  # its own origin
+
+
+def test_a_pattern_takes_new_copies_of_a_project_along():
+    settings = Settings({"projects": {"sky-game": ["sky-game", "sky-game-*"], "tools": ["sky-game-tools"]}})
+    names = ["sky-game", "sky-game-art", "sky-game-tools", "sky-gamer", "other"]
+    assert [settings.counts_as(n) for n in names] == ["sky-game", "sky-game", "tools", "sky-gamer", "other"]

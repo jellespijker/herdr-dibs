@@ -106,7 +106,7 @@ cores = 2                               # what a browser job is told it may use
 idle = 1                                # what it mostly leaves unused: not counted
 
 [projects]
-sky-game = ["sky-game", "sky-game-art"] # these folders take one turn together
+sky-game = ["sky-game", "sky-game-*"]   # these folders take one turn together; * stands for anything
 ```
 
 ## In a script

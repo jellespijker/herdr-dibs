@@ -454,7 +454,7 @@ class Connection:
                 "also": mine if here_too else [],
                 "on": [n for n in names if n not in settings.devices], "on_devices": [n for n in names if n in settings.devices],
                 "status": "waiting", "since": now, "machine": "", "devices": [], "session": os.urandom(8).hex(),
-                "project": settings.groups.get(job["project"], job["project"]), "started": None,
+                "project": settings.counts_as(job["project"]), "started": None,
             }  # fmt: skip
             reason = impossible(job, settings)
             if reason:

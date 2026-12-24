@@ -6,6 +6,7 @@ import os
 import socket
 import subprocess
 import tomllib
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from .model import KINDS, LABEL, NAME, DibsError, amounts
@@ -101,6 +102,10 @@ class Settings:
     @classmethod
     def load(cls) -> Settings:
         return cls(read_toml(config_dir() / "settings.toml"))
+
+    def counts_as(self, project: str) -> str:
+        """The project that this one takes its turns with: its own name in [projects] first, then the patterns, such as "game-*"."""
+        return self.groups.get(project) or next((n for g, n in self.groups.items() if fnmatchcase(project, g)), project)
 
 
 def git(cwd: Path, *args: str) -> str:
