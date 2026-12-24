@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import time
@@ -93,7 +94,8 @@ def push(host: str, files: dict[str, tuple[bytes, int]], then: str = "true") -> 
             info = tarfile.TarInfo(name)
             info.size, info.mode, info.mtime = len(data), mode, int(time.time())
             tar.addfile(info, io.BytesIO(data))
-    r = subprocess.run(ssh_command(host, f'cd "$HOME" && tar xf - && {then}'), input=pack.getvalue(), capture_output=True, timeout=60)
+    command = shlex.join(["sh", "-c", f'cd "$HOME" && tar xf - && {then}'])  # the login shell there may be another one, such as fish
+    r = subprocess.run(ssh_command(host, command), input=pack.getvalue(), capture_output=True, timeout=60)
     if r.returncode != 0:
         raise DibsError(f"{host}: {r.stderr.decode(errors='replace').strip() or 'failed'}", EXIT_NO_HOME)
 

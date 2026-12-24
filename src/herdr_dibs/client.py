@@ -370,7 +370,7 @@ class Run:
                 self.home, trouble = None, value.trouble()
                 if trouble and trouble != self.trouble:
                     say(f"the home cannot do its work ({trouble}); this job {'runs on' if self.child else 'keeps waiting'}")
-                self.trouble = trouble or self.trouble
+                self.trouble = trouble  # "" when it is the network this time
                 threading.Thread(target=self.reattach, daemon=True).start()
             elif kind == "back":
                 self.home = value

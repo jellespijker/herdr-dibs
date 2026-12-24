@@ -255,3 +255,20 @@ def test_a_home_that_cannot_write_says_why_and_the_job_goes_on_when_it_can_again
     lock.rmdir()
     out, err = p.communicate(timeout=40)
     assert (p.returncode, out) == (0, "ran\n") and err.count("the home cannot do its work") == 1
+
+
+def test_a_trouble_that_is_over_is_not_blamed_for_a_later_outage(farm: Farm):
+    long, lock = fill(farm), farm.tmp / "state/lock"
+    p = farm.start("run", "--on", "small", "--label", "w", "--wait", "22s", "--", "true", env=AWAY)
+    farm.until(lambda s: names(s, "waiting") == ["w"])
+    lock.unlink()
+    lock.mkdir()
+    time.sleep(4)
+    lock.rmdir()
+    farm.until(lambda s: len(s["waiting"]) == 1 and not s["waiting"][0]["lost"], 15)
+    cut(farm, long, p)
+    err = p.communicate(timeout=40)[1]
+    assert "the home cannot do its work" in err and "the home could not be reached" in err.splitlines()[-1], err
+    mend(farm)
+    (farm.tmp / "go").touch()
+    assert long.wait(30) == 0
