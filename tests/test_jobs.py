@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -98,6 +99,31 @@ def test_a_killed_job_ends_with_all_it_started_and_gives_its_place_back(farm: Fa
     assert state["failures"][0]["what"] == "killed"
     if sig == signal.SIGTERM:
         assert p.wait(10) == 143
+
+
+def family(pid: int) -> list[int]:
+    """The process and all that descend from it, as a program sees them that ends a whole tree."""
+    rows = [line.split() for line in subprocess.run(["ps", "-eo", "pid=,ppid="], capture_output=True, text=True).stdout.splitlines()]
+    found = [pid]
+    for parent in found:
+        found += [int(p) for p, pp in rows if int(pp) == parent]
+    return found
+
+
+def test_a_place_is_free_at_once_when_the_whole_tree_is_killed(farm: Farm):
+    """Agents end a task so: first a request to every process in the tree, soon after that a kill."""
+    pid = farm.tmp / "pid"
+    p = farm.start("run", "--on", "big", "--", "sh", "-c", f"setsid sleep 60 & echo $! > {pid}; wait")
+    left = pid_in(pid)
+    farm.until(lambda s: s["running"])
+    tree = family(p.pid)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for target in tree:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(target, sig)
+    assert gone(left)
+    state = farm.until(lambda s: not s["running"])
+    assert state["failures"][0]["what"] == "killed"
 
 
 def test_inside_a_job_it_goes_straight_through(farm: Farm):

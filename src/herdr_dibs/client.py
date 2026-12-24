@@ -281,13 +281,15 @@ class Run:
         threading.Thread(target=wait, daemon=True).start()
 
     def set_guard(self) -> None:
-        """A tiny shell that outlives us: if we are killed, it ends what is left of the job, here and there."""
-        ends = '[ "$(head -c 2)" = ok ] || exec "$@"'
+        """A tiny shell that outlives us: if we are killed, it ends what is left of the job, here and there. The first shell
+        leaves at once, so that the guard is no child of ours: who ends a whole tree of processes does not find it."""
+        ends = 'exec 3<&0; { [ "$(head -c 2)" = ok ] || exec "$@"; } <&3 3<&- &'
         self.guard = subprocess.Popen(
             ["sh", "-c", ends, "dibs-guard", *own_program(), "_guard", self.job["id"], self.place["ssh"]],
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             env=clean_env(), start_new_session=True, bufsize=0,
         )  # fmt: skip
+        self.guard.wait()
 
     def dismiss_guard(self) -> None:
         if self.guard:
@@ -296,7 +298,6 @@ class Run:
                 self.guard.stdin.close()
             except OSError:
                 pass
-            self.guard.wait()
             self.guard = None
 
     def begin(self, place: dict) -> None:
