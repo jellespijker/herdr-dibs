@@ -118,6 +118,8 @@ dibs advice --json   # the same for a script
   runs. The first time `dibs` cannot know: say `--mem 10G` when a job needs more than 2 GB, such as several browser pages at once.
 - An equal label also makes your job start sooner: `dibs` then knows how long it takes, and lets a short job use a machine that
   is being emptied for a large one. "other" or a cut-off command as a label does not help.
+- Start a headless Chrome with `--use-angle=gl --enable-gpu`. Without them it can draw on the processor: 6 or 7 cores for a few
+  pictures a second, so the test hangs and slows down everybody on that machine. And give each test a time limit of its own.
 - `dibs` says so if `--cores` is clearly wrong by the last runs ("counts for 10 cores, but it used at most 5.2"): while the job
   waits, and again when it starts. Then stop the waiting job, change the script and start it again; it keeps the time waited: too many cores make you wait for a whole machine, too few slow down everybody on it.
 - Start independent tests as separate jobs; they spread over the machines, and the line keeps it fair. Give each its own output

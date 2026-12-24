@@ -114,6 +114,19 @@ def suggestions(kind: str, about: dict) -> list[str]:
     return out
 
 
+def without_card(rows: list[dict]) -> list[str]:
+    """Browser jobs that kept far more cores busy than they were given: nearly always the browser drew without the graphics card."""
+    browsers = [r for r in rows if r["kind"] == "browser" and r.get("used") and r["secs"] >= 60]
+    much = [r for r in browsers if r["used"]["cores"] >= max(4, 2.5 * r["cores"])]
+    if not much:
+        return []
+    names = sorted({f"{r['label'] or 'no label'} on {r['machine']}" for r in much})
+    where = ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
+    least = min(r["used"]["cores"] for r in much)
+    text = f"{len(much)} browser job{'s' * (len(much) != 1)} used {least:.0f} cores or more ({where})"
+    return [f"{text}: the browser probably draws without the graphics card; start it with --use-angle=gl --enable-gpu"]
+
+
 def slow_starts(rows: list[dict]) -> list[str]:
     """Projects whose jobs hold a place for long before their work begins."""
     out = []
@@ -151,5 +164,6 @@ def advise(rows: list[dict], days: float) -> dict:
                 "waited": round(sum(waits) / len(waits)) if waits else None, **about["speeds"].get(name, {"times": None, "pieces": 0}),
             }  # fmt: skip
         kinds[kind] = {"jobs": len(mine), "used": about["used"], "machines": machines}
+    tips += without_card(ran)
     tips += slow_starts(ran)
     return {"days": days, "jobs": len(ran), "kinds": kinds, "same": same_work(well), "suggestions": tips, "enough": ENOUGH}

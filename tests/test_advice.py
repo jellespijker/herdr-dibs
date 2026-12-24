@@ -153,3 +153,12 @@ def test_the_tip_comes_while_the_job_waits(farm: Farm):
     farm.until(lambda s: s["running"])
     start = ("run", "--project", "game", "--kind", "node", "--on", "big", "--wait", "6s", "--label", "proof")
     assert "stop it and start it again with --cores 3" in farm.dibs(*start, "--cores", "12", "--", "true").stderr
+
+
+def test_a_browser_that_draws_without_the_graphics_card_is_named():
+    row = {"at": time.time(), "what": "failed", "code": 124, "secs": 900, "project": "game", "kind": "browser", "machine": "big",
+           "cores": 2, "label": "walk", "used": {"cores": 7.1, "mem": 1}}  # fmt: skip
+    usual = row | {"code": 0, "label": "look", "used": {"cores": 0.6, "mem": 1}}
+    said = [t for t in advise([row, usual], 1)["suggestions"] if "graphics card" in t]
+    assert len(said) == 1 and "1 browser job used 7 cores or more (walk on big)" in said[0] and "look" not in said[0]
+    assert not [t for t in advise([usual, row | {"kind": "node"}], 1)["suggestions"] if "graphics card" in t]
