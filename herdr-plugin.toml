@@ -1,0 +1,79 @@
+# Manifest of herdr-dibs, for the terminal version of Herdr. The panel of the Herdr app is in mods/.
+
+id = "herdr-dibs"
+name = "Dibs"
+version = "0.1.0"
+description = "One fair line for your computers and devices: tests, builds, browsers, AI batches and printers of all your coding agents, scripts and timers take turns, on every machine you can reach over ssh."
+min_herdr_version = "0.9.3"
+platforms = ["linux"]
+
+[[build]]
+command = ["sh", "scripts/build.sh"]
+
+[[actions]]
+id = "open-popup"
+title = "Dibs: who runs what"
+contexts = ["workspace", "pane", "global"]
+command = ["bin/dibs", "open"]
+
+[[actions]]
+id = "open-tab"
+title = "Dibs: who runs what, in a tab"
+contexts = ["workspace", "pane", "global"]
+command = ["bin/dibs", "open", "--as", "tab"]
+
+[[actions]]
+id = "open-split"
+title = "Dibs: who runs what, beside this pane"
+contexts = ["workspace", "pane"]
+command = ["bin/dibs", "open", "--as", "split"]
+
+[[actions]]
+id = "install-skill"
+title = "Dibs: install the command and teach the agents"
+contexts = ["workspace", "global"]
+command = ["bin/dibs", "install-skill"]
+
+[[actions]]
+id = "uninstall-skill"
+title = "Dibs: remove the command and the skill"
+contexts = ["workspace", "global"]
+command = ["bin/dibs", "install-skill", "--uninstall"]
+
+[[actions]]
+id = "install-app-mod"
+title = "Dibs: install the panel in the Herdr app"
+contexts = ["workspace", "global"]
+command = ["bin/dibs", "install-app-mod"]
+
+[[actions]]
+id = "setup-keys"
+title = "Dibs: add a key (prefix+u)"
+contexts = ["workspace", "global"]
+command = ["bin/dibs", "setup-keys"]
+
+[[actions]]
+id = "remove-keys"
+title = "Dibs: remove the key"
+contexts = ["workspace", "global"]
+command = ["bin/dibs", "setup-keys", "--remove"]
+
+[[panes]]
+id = "popup"
+title = "Dibs"
+placement = "popup"
+width = "85%"
+height = "80%"
+command = ["bin/dibs", "tui"]
+
+[[panes]]
+id = "tab"
+title = "Dibs"
+placement = "tab"
+command = ["bin/dibs", "tui"]
+
+[[panes]]
+id = "split"
+title = "Dibs"
+placement = "split"
+command = ["bin/dibs", "tui"]

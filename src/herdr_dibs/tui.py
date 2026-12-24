@@ -60,6 +60,8 @@ def paint(row: Row, width: int, chosen: bool = False) -> str:
                 break
             kept += ch
             left -= wide(ch)
+        if not kept:
+            continue
         codes = ";".join(c for c in (color, REVERSE if chosen else "") if c)
         out.append(f"\x1b[{codes}m{kept}\x1b[0m" if codes else kept)
         if not left:

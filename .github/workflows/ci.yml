@@ -1,0 +1,28 @@
+name: ci
+
+on:
+  push:
+    branches: [main, master, release]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    # Until its tests pass there, macOS only tells what is missing.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync
+      - run: uv run ruff check .
+      - run: sh scripts/build.sh
+      - run: uv run pytest -q -rs

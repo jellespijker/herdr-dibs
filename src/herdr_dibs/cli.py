@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import __version__, client, install, view
+from . import __version__, client, install, keys, view
 from .agent import agent
 from .model import EXIT_NO_HOME, KINDS, NAME, DibsError, amounts, seconds
 from .remote import probe
@@ -74,6 +74,8 @@ def parser() -> argparse.ArgumentParser:
     st.add_argument("--json", action="store_true")
     st.add_argument("--no-look", action="store_true", help="do not measure the machines")
     sub.add_parser("tui", help="the same as a panel in this terminal, with keys and the mouse")
+    show = sub.add_parser("open", help="open the panel in Herdr")
+    show.add_argument("--as", dest="place", choices=("popup", "tab", "split"), default="popup")
     for name, text in (("on", "take machines or devices into use again"), ("off", "give them no new jobs")):
         sub.add_parser(name, help=text).add_argument("names", nargs="+")
     for name, text in (("front", "move a waiting job to the front (for people, not for agents)"), ("end", "end a job")):
@@ -94,6 +96,7 @@ def parser() -> argparse.ArgumentParser:
     doctor = sub.add_parser("doctor", help="check the home, the settings and this project")
     doctor.add_argument("--notify", action="store_true", help=argparse.SUPPRESS)
     install.add_commands(sub)
+    keys.add_command(sub)
     sub.add_parser("_home")
     guard = sub.add_parser("_guard")
     guard.add_argument("job")
@@ -192,6 +195,21 @@ def cmd_tui(_args: argparse.Namespace) -> int:
     from . import tui
 
     return tui.run()
+
+
+def cmd_open(args: argparse.Namespace) -> int:
+    """The terminal version of Herdr when we run in it, else the window of the Herdr app."""
+    herdr = os.environ.get("HERDR_BIN_PATH") or "herdr"
+    tries = [[herdr, "plugin", "pane", "open", "--plugin", "herdr-dibs", "--entrypoint", args.place]]
+    if not os.environ.get("HERDR_PLUGIN_ID") and not os.environ.get("HERDR_PANE_ID"):
+        tries.insert(0, ["herdr-app", "do", "mod.open", json.dumps({"name": "herdr-dibs"})])
+    for command in tries:
+        try:
+            if subprocess.run(command, capture_output=True, timeout=15).returncode == 0:
+                return 0
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    raise DibsError("no Herdr window could be reached; in any terminal: dibs tui")
 
 
 def cmd_urgent(args: argparse.Namespace) -> int:
@@ -296,7 +314,8 @@ def main(argv: list[str] | None = None) -> int:
 
         return home.main()
     commands = {"run": cmd_run, "copy": cmd_copy, "there": cmd_there, "fetch": cmd_fetch, "hold": cmd_hold,
-                "status": cmd_status, "tui": cmd_tui, "urgent": cmd_urgent, "advice": cmd_advice, "add": cmd_add, "doctor": cmd_doctor}
+                "status": cmd_status, "tui": cmd_tui, "open": cmd_open,
+                "setup-keys": keys.setup_keys, "urgent": cmd_urgent, "advice": cmd_advice, "add": cmd_add, "doctor": cmd_doctor}
     try:
         if args.op == "_finish":
             return client.finish(json.loads(args.news))
