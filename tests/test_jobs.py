@@ -503,3 +503,16 @@ def test_a_job_hears_all_its_cores_when_fewer_are_counted(farm: Farm):
     state = farm.until(lambda s: len(s["running"]) == 1)
     assert next(m for m in state["machines"] if m["name"] == "small")["booked"] == 2
     assert p.communicate(timeout=20)[0] == "3\n"
+
+
+def test_the_memory_of_earlier_runs_counts(farm: Farm):
+    farm.settings("[machines.big]\nssh = 'me@big'\ncores = 16\n")
+    farm.machine("big", 16, mem=64, free=20)
+    (farm.tmp / "state").mkdir(exist_ok=True)
+    row = {"at": time.time() - 60, "what": "ended", "code": 0, "secs": 30, "id": "0" * 12, "project": "game", "label": "pages",
+           "kind": "node", "machine": "big", "devices": [], "from": "x", "used": {"cores": 1, "mem": 30.0}}  # fmt: skip
+    (farm.tmp / "state/history.jsonl").write_text(json.dumps(row) + "\n")
+    farm.dibs("status")  # measures the machine
+    r = farm.dibs("run", "--project", "game", "--label", "pages", "--wait", "10s", "--", "true")
+    assert r.returncode == 76 and "too little free memory for the 30 GB it used before" in r.stderr
+    assert farm.dibs("run", "--project", "game", "--label", "other", "--", "true").returncode == 0

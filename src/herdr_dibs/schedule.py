@@ -33,7 +33,8 @@ class Turn:
 def requirements(job: dict, settings: Settings, machine: str = "") -> dict:
     """What the job needs, on this machine if one is given. The most specific word wins.
 
-    `cores` is what it counts for; `told` is what the job hears that it may use."""
+    `cores` is what it counts for; `told` is what the job hears that it may use. `grows` is the memory that the same work
+    was seen to use: what was measured goes before what was asked."""
     base, kind = job["base"], job["kind"]
     req = {**DEFAULTS, **KINDS.get(base, {}), **settings.kinds.get(base, {}), **job.get("file", {})}
     if kind != base:
@@ -45,7 +46,21 @@ def requirements(job: dict, settings: Settings, machine: str = "") -> dict:
     req["told"] = req["cores"]
     if req["cores"] != "all" and req["idle"]:
         req["cores"] = max(min(1, req["cores"]), req["cores"] - req["idle"])
+    req["mem"] = max(req["mem"], job.get("grows", 0.0))
     return req
+
+
+def grows(job: dict, sizes: list[float], settings: Settings, measured: dict[str, dict], off: list[str]) -> float:
+    """The memory to count for a job by its last runs, or 0. Only when some machine it may use has twice that: on a computer
+    that is just large enough, the job would wait for memory that never comes free."""
+    seen = max(sizes, default=0.0)
+    have = [settings.machines[n].get("mem") or (measured.get(n) or {}).get("mem_total", 0.0) for n in candidates(job, settings, off)]
+    return seen if seen and max(have, default=0.0) >= 2 * seen else 0.0
+
+
+def still_grows(j: dict) -> float:
+    """What a running job will still take, by its earlier runs: a browser fills its memory only after a while."""
+    return max(0.0, j.get("grows", 0.0) - j.get("used", {}).get("mem", 0.0))
 
 
 def split_needs(req: dict, settings: Settings) -> tuple[list[str], list[str]]:
@@ -129,8 +144,9 @@ def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings
         # A job for the whole machine starts beside a little other work; it would wait for ever otherwise.
         return "in use" if there else "busy with other work", 0.0
     newer = [j for j in there if j["started"] > measured["at"]]
-    if req["mem"] > measured["mem_free"] - sum(j["mem"] for j in newer):
-        return "too little free memory", 0.0
+    if req["mem"] > measured["mem_free"] - sum(j["mem"] if j in newer else still_grows(j) for j in there):
+        before = f" for the {req['mem']:g} GB it used before" if job.get("grows", 0.0) >= req["mem"] else ""
+        return "too little free memory" + before, 0.0
     if req["disk"] > measured["disk_free"]:
         return "too little free disk", 0.0
     if req["vram"] and req["vram"] > measured["card"]["free"] - sum(j["vram"] for j in newer):

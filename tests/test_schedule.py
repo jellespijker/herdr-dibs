@@ -5,7 +5,7 @@ import tomllib
 import pytest
 
 from conftest import SETTINGS
-from herdr_dibs.schedule import impossible, running_part, schedule
+from herdr_dibs.schedule import grows, impossible, running_part, schedule
 from herdr_dibs.settings import Settings
 
 NOW = 1_000_000.0
@@ -359,3 +359,30 @@ def test_cores_that_a_kind_leaves_unused_are_not_counted_but_the_job_hears_all_o
     assert [running_part(j, "one", [], s, seen(4), NOW)["cores"] for j in (three, one, job("n", asked={"cores": 2}))] == [2, 1, 2]
     whole = running_part(job("e", "time"), "one", [], s, seen(4), NOW)
     assert whole["cores"] == whole["told"] == 4
+
+
+def test_a_job_counts_for_the_memory_it_used_before():
+    small = settings("[machines.one]\nssh = 'a'\n[machines.two]\nssh = 'b'\navoid = 5")
+    room = {"one": seen(mem_total=16, mem_free=8), "two": seen(mem_total=64, mem_free=40)}
+    assert turn([job("n")], small, room).grants == [("n", "one", [])]
+    t = turn([job("n", grows=9.2)], small, room)
+    assert t.grants == [("n", "two", [])]
+    room["two"]["mem_free"] = 5
+    assert "one: too little free memory for the 9.2 GB it used before" in turn([job("n", grows=9.2)], small, room).why["n"]
+
+
+def test_memory_that_a_running_job_will_still_take_is_kept_for_it():
+    s = settings("[machines.one]\nssh = 'a'")
+    room = {"one": seen(mem_total=16, mem_free=9)}
+    young = running(job("r", grows=9.0, used={"cpu": 1, "mem": 1.5, "secs": 60}), "one", s)
+    assert not turn([young, job("n", asked={"mem": 2.0})], s, room).grants
+    grown = {**young, "used": {"cpu": 1, "mem": 9.0, "secs": 60}}
+    assert turn([grown, job("n", asked={"mem": 2.0})], s, room).grants == [("n", "one", [])]
+
+
+def test_memory_used_before_counts_only_where_there_is_ample():
+    s = settings("[machines.one]\nssh = 'a'\n[machines.two]\nssh = 'b'")
+    have = {"one": seen(mem_total=16), "two": seen(mem_total=64)}
+    assert grows(job("n"), [4.0, 9.2, 7.0], s, have, []) == 9.2
+    assert grows(job("n", on=["one"]), [9.2], s, have, []) == 0  # else it would wait for ever
+    assert grows(job("n"), [], s, have, []) == 0

@@ -114,6 +114,8 @@ dibs advice --json   # the same for a script
 
 - Give the same work the same short `--label` every time, on every machine: "rules", "touch, level 3". Machines are compared
   on equal labels only. Put no dates, counters or random seeds in it, and give other work another label.
+- An equal label also keeps a machine from running out of memory: a job counts for what the same work used in its last three
+  runs. The first time `dibs` cannot know: say `--mem 10G` when a job needs more than 2 GB, such as several browser pages at once.
 - An equal label also makes your job start sooner: `dibs` then knows how long it takes, and lets a short job use a machine that
   is being emptied for a large one. "other" or a cut-off command as a label does not help.
 - Start independent tests as separate jobs; they spread over the machines, and the line keeps it fair. Give each its own output

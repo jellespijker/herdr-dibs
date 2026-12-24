@@ -17,7 +17,20 @@ from pathlib import Path
 from . import PROTOCOL, __version__
 from .advice import advise
 from .model import EXIT_FULL, EXIT_USAGE, GRACE, KINDS, DibsError, clock
-from .schedule import AGAIN_AFTER, TRIES, Turn, candidates, impossible, rank, requirements, running_part, schedule, wants_machine, work
+from .schedule import (
+    AGAIN_AFTER,
+    TRIES,
+    Turn,
+    candidates,
+    grows,
+    impossible,
+    rank,
+    requirements,
+    running_part,
+    schedule,
+    wants_machine,
+    work,
+)
 from .settings import Settings, state_dir
 
 KEEP_TIMES = 500  # kinds of work whose duration is remembered
@@ -141,6 +154,15 @@ class Store:
                     state["times"][work(r)] = [*state["times"].pop(work(r), []), r["secs"]][-5:]
         return state["times"]
 
+    def sizes(self, state: dict) -> dict[str, list[float]]:
+        """How much memory the same work used, the last three times that it was measured."""
+        if "sizes" not in state:
+            state["sizes"] = {}
+            for r in self.history(14):
+                if r.get("used") and work(r):
+                    state["sizes"][work(r)] = [*state["sizes"].pop(work(r), []), r["used"]["mem"]][-3:]
+        return state["sizes"]
+
     def is_alive(self, session: str) -> bool:
         try:
             with open(self.folder / "alive" / session) as f:
@@ -198,6 +220,11 @@ def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int
             times[work(job)] = [*times.pop(work(job), []), round(now - job["started"], 1)][-5:]  # the latest at the end
             for key in list(times)[:-KEEP_TIMES]:
                 del times[key]
+            if used:
+                sizes = store.sizes(state)
+                sizes[work(job)] = [*sizes.pop(work(job), []), used["mem"]][-3:]
+                for key in list(sizes)[:-KEEP_TIMES]:
+                    del sizes[key]
     del state["jobs"][job["id"]]
     if job.get("session"):
         (store.folder / "alive" / job["session"]).unlink(missing_ok=True)
@@ -381,6 +408,7 @@ class Connection:
             wait, waited, place = requirements(job, settings)["wait"], message.get("waited", 0.0), message.get("place")
             job["deadline"] = now + max(wait - waited, 10.0)  # time to measure the machines at least once
             job["since"] = now - (waited or waited_before(state, job, now))
+            job["grows"] = grows(job, self.store.sizes(state).get(work(job), []), settings, state["machines"], state["off"])
             if place and (not place["machine"] or place["machine"] in settings.machines):
                 seen = state["machines"].get(place["machine"])
                 job |= running_part(job, place["machine"], place["devices"], settings, seen, now - message["ran"])
