@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from conftest import DIBS, Farm
@@ -145,3 +146,23 @@ def test_a_job_that_waits_loads_no_large_parts_of_python():
         code = f"import sys; sys.path.insert(0, 'src'); import herdr_dibs.{part}; print(*sys.modules)"
         r = subprocess.run([sys.executable, "-c", code], cwd=Path(DIBS[1]).parents[1], capture_output=True, text=True, timeout=20)
         assert r.returncode == 0 and not heavy.intersection(r.stdout.split()), heavy.intersection(r.stdout.split())
+
+
+def test_an_update_keeps_the_version_that_was_in_use_and_that_of_the_other_program(farm: Farm, tmp_path: Path):
+    """The age of a file says when it was installed, not when it was used last."""
+    there = tmp_path / "there"
+    versions, long_ago = there / ".local/lib/herdr-dibs", time.time() - 30 * 86400
+    versions.mkdir(parents=True)
+    used = {".local/bin/dibs": "dibs-000000000000.pyz", ".local/share/herdr-dibs/dibs.pyz": "dibs-111111111111.pyz"}
+    for name in (*used.values(), "dibs-222222222222.pyz"):
+        (versions / name).write_text("")
+        os.utime(versions / name, (long_ago, long_ago))
+    for place, name in used.items():
+        (there / place).parent.mkdir(parents=True, exist_ok=True)
+        (there / place).write_text(f"# herdr_dibs/\nsys.path.insert(0, '../lib/herdr-dibs/{name}')\n")
+    r = farm.dibs("install-skill", env={"HOME": str(there)})
+    assert r.returncode == 0, r.stderr
+    left = {p.name for p in versions.iterdir()}
+    assert set(used.values()) <= left and "dibs-222222222222.pyz" not in left and len(left) == 3
+    farm.dibs("install-skill", "--uninstall", env={"HOME": str(there)})
+    assert not (there / ".local/bin/dibs").exists() and (versions / used[".local/share/herdr-dibs/dibs.pyz"]).exists()

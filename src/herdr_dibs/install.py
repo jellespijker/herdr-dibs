@@ -60,9 +60,12 @@ def files_for(place: str) -> dict[str, tuple[bytes, int]]:
 
 
 def swap(place: str) -> str:
-    """Shell commands: first the program, then its starter when it works, then versions that nothing can be reading any more."""
+    """Shell commands: first the program, then its starter when it works, then versions that nothing can be reading any more.
+    The versions in use until now, by the command and by the home, count as new: jobs still run with them."""
     new = f"{VERSIONS}/{version_name()}"
-    return (f"mv -f {new}.new {new} && python3 {place}.new --version >/dev/null && mv -f {place}.new {place} && "
+    used = f"$(cat {COMMAND} {PROGRAM} 2>/dev/null | grep -ao 'dibs-[0-9a-f]*[.]pyz')"
+    return (f"for v in {used}; do touch -c {VERSIONS}/$v; done && "
+            f"mv -f {new}.new {new} && python3 {place}.new --version >/dev/null && mv -f {place}.new {place} && "
             f"find {VERSIONS} -name 'dibs-*.pyz' ! -name {version_name()} -mtime +2 -exec rm -f {{}} +")  # fmt: skip
 
 
@@ -132,7 +135,8 @@ def copy_command(remove: bool) -> str:
         return f"skipped   {dest} (something else is there)"
     if remove:
         dest.unlink(missing_ok=True)
-        shutil.rmtree(Path.home() / VERSIONS, ignore_errors=True)
+        if not (Path.home() / PROGRAM).exists():  # the home on this computer starts from the same folder
+            shutil.rmtree(Path.home() / VERSIONS, ignore_errors=True)
         return f"removed   {dest}"
     for name, (data, mode) in files_for(COMMAND).items():
         path = Path.home() / name
