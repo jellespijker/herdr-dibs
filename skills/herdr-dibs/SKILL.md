@@ -195,7 +195,8 @@ has changed since, or a newer job tests the same, stop the old one, so that the 
 ## Work that can wait
 
 `dibs run --when-quiet ...` gives a job the lowest priority: it starts only when nobody else waits for that machine, and it keeps
-no machine free for itself. Use it for long rows that nobody waits for, such as pictures or large searches. It waits up to 12 hours
+no machine free for itself. Use it for long rows that nobody waits for, such as pictures or large searches, **and for every speed
+measurement (`time`) whose result is not needed now**: emptying a machine for one holds up everybody else. It waits up to 12 hours
 (`--wait` changes that). Once started it is not stopped when others come, so cut the work into jobs of a few minutes. If it
 becomes needed after all: `dibs urgent`, after you have asked the others.
 
