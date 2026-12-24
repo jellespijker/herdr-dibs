@@ -96,5 +96,31 @@ def test_the_command_is_a_copy_and_replaces_an_older_one(farm: Farm, tmp_path: P
     for _ in range(2):
         assert f"installed {dest}" in farm.dibs("install-skill", env=env).stdout
     assert not dest.is_symlink() and subprocess.run([dest, "--version"], capture_output=True).returncode == 0
+    assert len(list((home / ".local/lib/herdr-dibs").iterdir())) == 1
     farm.dibs("install-skill", "--uninstall", env=env)
-    assert not dest.exists()
+    assert not dest.exists() and not (home / ".local/lib/herdr-dibs").exists()
+
+
+def test_an_update_never_touches_a_version_that_is_being_read(farm: Farm, tmp_path: Path):
+    """With one file that was replaced, a job that started at that moment failed: bad local file header."""
+    home = tmp_path / "home"
+    farm.dibs("install-skill", env={"HOME": str(home)})
+    versions = home / ".local/lib/herdr-dibs"
+    old, older = versions / "dibs-000000000000.pyz", versions / "dibs-111111111111.pyz"
+    old.write_text("a version of a moment ago")
+    older.write_text("a version of last week")
+    os.utime(older, (1, 1))
+    farm.dibs("install-skill", env={"HOME": str(home)})
+    assert old.read_text() == "a version of a moment ago" and not older.exists()
+    moved = {**os.environ, "HOME": str(tmp_path / "another")}  # a job may have another home folder
+    assert subprocess.run([home / ".local/bin/dibs", "--version"], env=moved, capture_output=True).returncode == 0
+
+
+def test_starting_while_updates_come_in(farm: Farm, tmp_path: Path):
+    home = tmp_path / "home"
+    farm.dibs("install-skill", env={"HOME": str(home)})
+    update = farm.start("install-skill", env={"HOME": str(home)})
+    codes = []
+    while update.poll() is None or len(codes) < 5:
+        codes.append(subprocess.run([home / ".local/bin/dibs", "--version"], capture_output=True).returncode)
+    assert set(codes) == {0} and update.returncode == 0

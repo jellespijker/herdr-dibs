@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -22,7 +23,19 @@ from .settings import home_name
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = ROOT / "skills" / "herdr-dibs"
 MOD = ROOT / "mods" / "herdr-dibs"
-PROGRAM = ".local/share/herdr-dibs/dibs.pyz"
+PROGRAM = ".local/share/herdr-dibs/dibs.pyz"  # on the home; other computers call it by this name
+COMMAND = ".local/bin/dibs"
+VERSIONS = ".local/lib/herdr-dibs"
+STARTER = """#!/usr/bin/env python3
+# Starts herdr_dibs/. Every version is a file of its own: an update must not touch one that is just being read.
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), {path!r}))
+from herdr_dibs.cli import main
+
+sys.exit(main())
+"""
 SKILL_HOMES = {"claude": ".claude/skills", "agents": ".agents/skills", "agy": ".gemini/config/skills"}
 SHIPPED = ("main", "terminals", "win98")
 ROW = {"id": "dibs-row", "type": "block", "size": {"px": 30}, "content": {"mod": "herdr-dibs", "props": {"part": "row"}}}
@@ -36,6 +49,24 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     sub.add_parser("install-home", help="put the program on the computer that is your home")
     on = sub.add_parser("install-on", help="put the command and the skill on another computer that starts jobs")
     on.add_argument("ssh")
+
+
+def version_name() -> str:
+    parts = [p.name.encode() + p.read_bytes() for p in sorted((ROOT / "src" / "herdr_dibs").glob("*.py"))]
+    return f"dibs-{hashlib.sha256(b''.join(parts)).hexdigest()[:12]}.pyz"
+
+
+def files_for(place: str) -> dict[str, tuple[bytes, int]]:
+    """The program and what starts it, under the home folder. The names end in .new: `swap` puts them in place."""
+    path = os.path.relpath(f"{VERSIONS}/{version_name()}", os.path.dirname(place))
+    return {f"{VERSIONS}/{version_name()}.new": (program(), 0o644), f"{place}.new": (STARTER.format(path=path).encode(), 0o755)}
+
+
+def swap(place: str) -> str:
+    """Shell commands: first the program, then its starter when it works, then versions that nothing can be reading any more."""
+    new = f"{VERSIONS}/{version_name()}"
+    return (f"mv -f {new}.new {new} && python3 {place}.new --version >/dev/null && mv -f {place}.new {place} && "
+            f"find {VERSIONS} -name 'dibs-*.pyz' ! -name {version_name()} -mtime +2 -exec rm -f {{}} +")  # fmt: skip
 
 
 def program() -> bytes:
@@ -73,7 +104,7 @@ def install_home(_args: argparse.Namespace) -> int:
     if not host:
         print("This computer is the home: nothing to install.")
         return 0
-    push(host, {f"{PROGRAM}.new": (program(), 0o755)}, then=f"python3 {PROGRAM}.new --version && mv {PROGRAM}.new {PROGRAM}")
+    push(host, files_for(PROGRAM), then=swap(PROGRAM))
     print(f"installed {host}:~/{PROGRAM}")
     return 0
 
@@ -83,28 +114,32 @@ def install_on(args: argparse.Namespace) -> int:
     host = home_name()
     if not host:
         raise DibsError("first give your home a name that other computers can reach: home = ... in settings.toml")
-    files = {".local/bin/dibs": (program(), 0o755), ".config/herdr-dibs/settings.toml": (f'home = "{host}"\n'.encode(), 0o600)}
+    files = files_for(COMMAND) | {".config/herdr-dibs/settings.toml": (f'home = "{host}"\n'.encode(), 0o600)}
     for folder in SKILL_HOMES.values():
         files[f"{folder}/herdr-dibs/SKILL.md"] = ((SKILL / "SKILL.md").read_bytes(), 0o644)
-    push(args.ssh, files, then=".local/bin/dibs status --no-look >/dev/null")
+    push(args.ssh, files, then=f"{swap(COMMAND)} && {COMMAND} status --no-look >/dev/null")
     print(f"installed dibs and its skill on {args.ssh}, with {host} as its home")
     return 0
 
 
 def copy_command(remove: bool) -> str:
     """The command is a copy: a change in the checkout must not reach running agents before it is installed."""
-    dest = Path.home() / ".local/bin/dibs"
+    dest = Path.home() / COMMAND
     ours = dest.is_file() and (dest.resolve() == ROOT / "bin" / "dibs" or b"herdr_dibs/" in dest.read_bytes())
     if (dest.exists() or dest.is_symlink()) and not ours:
         return f"skipped   {dest} (something else is there)"
     if remove:
         dest.unlink(missing_ok=True)
+        shutil.rmtree(Path.home() / VERSIONS, ignore_errors=True)
         return f"removed   {dest}"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    new = dest.with_name(".dibs.new")
-    new.write_bytes(program())
-    new.chmod(0o755)
-    os.replace(new, dest)
+    for name, (data, mode) in files_for(COMMAND).items():
+        path = Path.home() / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        path.chmod(mode)
+    r = subprocess.run(["sh", "-c", swap(COMMAND)], cwd=Path.home(), capture_output=True, text=True)
+    if r.returncode != 0:
+        raise DibsError(f"{dest}: {r.stderr.strip()}")
     return f"installed {dest}"
 
 
