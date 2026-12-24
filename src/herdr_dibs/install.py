@@ -280,6 +280,16 @@ def checks() -> list[tuple[str, bool, str]]:
     out = [("command", bool(command), command or "not in PATH; run dibs install-skill")]
     if app_home().is_dir():
         out.append(("panel", mod.is_dir(), str(mod) if mod.is_dir() else "not installed; run dibs install-app-mod"))
+    import tempfile
+
+    room = 100
+    try:
+        with tempfile.TemporaryFile() as f:
+            os.posix_fallocate(f.fileno(), 0, room * 1024 * 1024)  # `df` does not know of a limit for each user
+        out.append(("scratch", True, f"{tempfile.gettempdir()} has room for {room} MB more"))
+    except OSError as err:
+        why = f"no room for {room} MB more ({err.strerror}), so logs and results get cut off"
+        out.append(("scratch", False, f"{tempfile.gettempdir()} has {why}"))
     return out
 
 

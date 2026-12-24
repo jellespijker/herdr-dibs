@@ -38,7 +38,15 @@ class NoHome(Exception):
 
 
 def say(text: str) -> None:
-    print(f"dibs: {text}", file=sys.stderr, flush=True)
+    """Never stops a job: when a log file cannot grow because the disk is full, the message is lost and the job goes on."""
+    line = f"dibs: {text}\n"
+    if sys.stderr is not sys.__stderr__:  # the panel keeps what is said off the screen
+        sys.stderr.write(line)
+        return
+    try:
+        os.write(2, line.encode(errors="replace"))  # Python itself would complain about the same text again when it ends
+    except OSError:
+        pass
 
 
 def own_program() -> list[str]:

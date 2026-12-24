@@ -9,7 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from conftest import Farm
+from conftest import DIBS, Farm
 from herdr_dibs.home import Store
 from test_jobs import alive, gone, names, pid_in
 
@@ -272,3 +272,15 @@ def test_a_trouble_that_is_over_is_not_blamed_for_a_later_outage(farm: Farm):
     mend(farm)
     (farm.tmp / "go").touch()
     assert long.wait(30) == 0
+
+
+def test_a_job_goes_on_when_its_messages_cannot_be_written(farm: Farm):
+    """A full disk under a log file: jobs in line stopped at the next message, and their work never ran."""
+    long, ran = fill(farm), farm.tmp / "ran"
+    with open("/dev/full", "w") as full:
+        p = subprocess.Popen([*DIBS, "run", "--on", "small", "--label", "w", "--", "touch", str(ran)], env=farm.env | AWAY, stderr=full)
+        farm.until(lambda s: names(s, "waiting") == ["w"])
+        time.sleep(3)
+        assert p.poll() is None
+        (farm.tmp / "go").touch()
+        assert p.wait(25) == 0 and ran.exists() and long.wait(10) == 0

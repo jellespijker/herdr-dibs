@@ -7,6 +7,7 @@ from collections.abc import Iterable
 
 EXIT_USAGE = 64
 EXIT_NO_HOME = 69  # a device is needed and the home cannot be reached
+EXIT_UNWRITTEN = 74  # the work went well, but its output could not be written here
 EXIT_UNREACHABLE = 75  # the script could not reach its machine: try another
 EXIT_FULL = 76  # no place in time
 

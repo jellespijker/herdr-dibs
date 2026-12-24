@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from .client import PATIENCE, NoHome, connect, say
-from .model import EXIT_UNREACHABLE, DibsError, clock
+from .model import EXIT_UNREACHABLE, EXIT_UNWRITTEN, DibsError, clock
 from .remote import clean_env, ssh_command
 
 QUIET = 20.0  # seconds without a sign of life (one comes every 5) after which the connection counts as broken
@@ -145,6 +145,7 @@ class There:
         values = {k: os.environ[k] for k in PASSED_ON if os.environ.get(k)}
         self.script = ("".join(f"export {k}={shlex.quote(v)}\n" for k, v in values.items()) + script + "\n").encode()
         self.got = {"o": 0, "e": 0}
+        self.unwritten = ""
         self.reader: subprocess.Popen | None = None
 
     def start(self) -> None:
@@ -173,7 +174,9 @@ class There:
                 say(f"it was ended on {machine()} from outside: out of memory, a restart, or by the person")
                 return 137
             if code:
-                return int(code)
+                if self.unwritten:
+                    say(f"a part of the output is missing here ({self.unwritten}); the work on {machine()} ended with {code}")
+                return int(code) or (EXIT_UNWRITTEN if self.unwritten else 0)
             patience.failed("the work there goes on, and its output follows when the network is back")
 
     def read(self, patience: Patience) -> str:
@@ -206,9 +209,7 @@ class There:
                 left = int(rest) if word in self.got else 0
                 while left and (piece := p.stdout.read(min(left, 65536))):
                     heard[0] = time.monotonic()
-                    stream = (sys.stdout if word == "o" else sys.stderr).buffer
-                    stream.write(piece)
-                    stream.flush()
+                    self.pass_on(1 if word == "o" else 2, piece)
                     self.got[word] += len(piece)
                     left -= len(piece)
                     heard[0] = time.monotonic()  # who reads our output may be slow; that is not the network
@@ -218,6 +219,19 @@ class There:
             p.kill()
             p.wait()
             p.stdout.close()
+
+    def pass_on(self, to: int, piece: bytes) -> None:
+        """The work there does not end because the disk here is full, but it is not called a success either."""
+        while piece:
+            try:
+                piece = piece[os.write(to, piece):]
+            except BlockingIOError:  # a pipe that another program made so, and that is full
+                time.sleep(0.02)
+            except BrokenPipeError:
+                raise
+            except OSError as err:
+                self.unwritten = err.strerror or str(err)
+                return
 
     def end(self) -> None:
         try:

@@ -155,3 +155,11 @@ def test_a_system_that_ends_what_a_connection_started(small: Farm):
     small.env["PATH"] = f"{tools}:{small.env['PATH']}"
     assert result(job(small, f"{THERE} 'echo stays; exit 6'"))[:2] == (6, "stays\n")
     assert (small.tmp / "asked").read_text().startswith("--user --scope")
+
+
+def test_output_that_cannot_be_written_does_not_end_the_work_but_is_no_success(small: Farm):
+    done = small.tmp / "done"
+    p = job(small, f"{THERE} 'echo one; sleep 1; echo two; touch {done}' > /dev/full")
+    code, _, err = result(p)
+    assert code == 74 and done.exists() and "a part of the output is missing here (No space left on device)" in err
+    assert result(job(small, f"{THERE} 'echo one; exit 3' > /dev/full"))[0] == 3

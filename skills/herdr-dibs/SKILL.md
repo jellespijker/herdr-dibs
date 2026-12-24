@@ -158,6 +158,7 @@ Reading a device's status or logs needs no place.
 |---|---|---|
 | 76 | no place in time; nothing ran | still needed? Start it again within 10 minutes, or with a longer `--wait`. Else drop it |
 | 255 | your own `ssh` lost its connection; the work there was ended | start it again, with `dibs there` instead |
+| 74 | the work went well, but its output or files could not be written here | make room, often in `/tmp`; start it again if you need the output |
 | 75 | no machine could be reached, after two tries each | look at `dibs status`; tell the person |
 | 69 | the home cannot be reached and the job needs a device; nothing ran | tell the person |
 | 137, 143 | the job was killed: ended by the person, or out of memory | look at `dibs status` first; it is no test result |
