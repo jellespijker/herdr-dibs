@@ -225,12 +225,13 @@ def same_job(job: dict) -> str:
 
 
 def project_of_agent(rows: list[dict], job: dict) -> str:
-    """For a job from a folder whose name says nothing: the project its agent works for, if that is only one."""
+    """For a job from a folder whose name says nothing: the project its agent works for, if that is clear."""
     if not job.get("agent"):
         return ""
-    names = {r["project"] for r in rows if r.get("agent") == job["agent"] and r["from"] == job["from"]}
-    names = {n for n in names if n.lower() not in NO_NAMES}
-    return names.pop() if len(names) == 1 else ""
+    names = [r["project"] for r in rows if r.get("agent") == job["agent"] and r["from"] == job["from"]]
+    names = [n for n in names if n.lower() not in NO_NAMES]
+    most = max(names, key=names.count, default="")
+    return most if names.count(most) >= 0.75 * len(names) else ""
 
 
 def waited_before(state: dict, job: dict, now: float) -> float:

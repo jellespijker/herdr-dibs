@@ -603,5 +603,17 @@ def test_a_copy_outside_git_counts_for_the_project_of_its_agent(farm: Farm):
     assert "project called 'test'" in copy("one")  # nothing is known about this agent yet
     farm.dibs("run", *few, "--project", "thing", "--", "true", env=one)
     assert "counts for thing" in copy("one") and "project called 'test'" in copy("two")
+    farm.dibs("run", *few, "--project", "thing", "--", "true", env=one)
     farm.dibs("run", *few, "--project", "other", "--", "true", env=one)
-    assert "project called 'test'" in copy("one")  # two projects: it could be either
+    assert "counts for thing" in copy("one")  # three of four: one job for something else does not change what it works for
+    for _ in range(2):
+        farm.dibs("run", *few, "--project", "other", "--", "true", env=one)
+    assert "project called 'test'" in copy("one")  # it could be either
+
+
+def test_a_folder_that_is_gone_is_said_plainly(farm: Farm):
+    gone = farm.tmp / "gone"
+    gone.mkdir()
+    r = subprocess.run(["sh", "-c", 'rmdir "$PWD" && exec "$@"', "sh", *DIBS, "run", "--", "true"], cwd=gone, env=farm.env,
+                       capture_output=True, text=True, timeout=25)  # fmt: skip
+    assert r.returncode == 64 and "no longer exists" in r.stderr and "Traceback" not in r.stderr

@@ -105,8 +105,15 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def this_folder() -> Path:
+    try:
+        return Path.cwd()
+    except FileNotFoundError:
+        raise DibsError("the folder you are in no longer exists; go to another one first") from None
+
+
 def make_job(args: argparse.Namespace, command: str) -> dict:
-    cwd = Path.cwd()
+    cwd = this_folder()
     project, top = project_of(cwd, command)
     own = project_file(top)
     kind = getattr(args, "kind", "")
@@ -273,7 +280,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     except (client.NoHome, DibsError) as err:
         line(False, "home", str(err))
         names = set()
-    _, top = project_of(Path.cwd())
+    _, top = project_of(this_folder())
     try:
         project_file(top)
         line(True, "project", str(top or "not in a git repository"))
