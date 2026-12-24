@@ -188,7 +188,8 @@ def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int
                     store.remember(e)
         used = job.get("used")
         store.remember(state["events"][-1] | {
-            "waited": round(job["started"] - job["since"], 1), "pinned": len(job.get("on", [])) == 1, "cores": job["cores"],
+            "waited": round(job["started"] - job["since"], 1), "pinned": len(job.get("on", [])) == 1,
+            "cores": job.get("told", job["cores"]),
             "prep": job.get("prep", 0), "urgent": bool(job.get("urgent")), "agent": job.get("agent", ""),
             "used": {"cores": round(used["cpu"] / used["secs"], 2), "mem": used["mem"]} if used else None,
         })  # fmt: skip
@@ -383,7 +384,9 @@ class Connection:
             if place and (not place["machine"] or place["machine"] in settings.machines):
                 seen = state["machines"].get(place["machine"])
                 job |= running_part(job, place["machine"], place["devices"], settings, seen, now - message["ran"])
-                job |= {"cores": place["cores"], "since": job["since"] - message["ran"]}
+                job["since"] -= message["ran"]
+                if place["cores"] != job["told"]:  # the settings changed since
+                    job |= {"cores": place["cores"], "told": place["cores"]}
                 state["sweeps"] = [s for s in state["sweeps"] if s["id"] != job["id"]]  # it is alive after all
             if message["op"] == "attach" and now - state["back"] > 10 * LISTEN:
                 state["back"] = now
@@ -515,7 +518,7 @@ class Connection:
         state["sweeps"] = [s for s in state["sweeps"] if s["machine"] != name]
         self.send(
             ev="place", machine=name, ssh=ssh_name(settings, state, name, job["from"]) if name else "",
-            cores=job["cores"], sweeps=sweeps, devices=job["devices"], until=job.get("until"),
+            cores=job.get("told", job["cores"]), sweeps=sweeps, devices=job["devices"], until=job.get("until"),
             gently=bool(name and settings.machines[name]["by_request"]),
             addresses=[settings.devices[d]["address"] for d in job["devices"]],
         )  # fmt: skip

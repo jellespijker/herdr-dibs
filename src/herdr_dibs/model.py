@@ -13,9 +13,10 @@ GRACE = 600.0  # seconds a place is kept after its connection was lost; a networ
 LABEL = re.compile(r"[a-z0-9][a-z0-9-]{0,39}\Z")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}\Z")
 
-# cores: number or "all"; mem, vram and disk in GB; times in seconds.
+# cores: number or "all"; idle: so many of those it mostly leaves unused, so they are not counted.
+# mem, vram and disk in GB; times in seconds.
 DEFAULTS: dict = {
-    "cores": 1, "mem": 1.0, "vram": 0.0, "disk": 0.0, "card": False, "alone": False,
+    "cores": 1, "idle": 0, "mem": 1.0, "vram": 0.0, "disk": 0.0, "card": False, "alone": False,
     "sticky": False, "needs": [], "wait": 900.0, "overdue": 1800.0,
 }  # fmt: skip
 KINDS: dict[str, dict] = {
@@ -71,6 +72,10 @@ def amounts(raw: dict, where: str) -> dict:
         elif key == "cores":
             if value != "all" and (isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0):
                 raise DibsError(f'{where}: cores must be a number or "all", not {value!r}')
+            out[key] = value
+        elif key == "idle":
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+                raise DibsError(f"{where}: idle must be a number of cores, not {value!r}")
             out[key] = value
         elif key in ("card", "alone", "sticky"):
             if not isinstance(value, bool):

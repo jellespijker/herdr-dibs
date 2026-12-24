@@ -346,3 +346,16 @@ def test_work_for_a_quiet_moment_starts_only_when_nobody_waits_for_that_machine(
     assert t.grants == [("quiet", "two", [])]  # the large one does not fit there
     urgent = {"why": "x", "at": NOW}
     assert turn([job("a"), quiet | {"urgent": urgent}], settings(ONE), {"one": seen()}).grants[0][0] == "quiet"
+
+
+def test_cores_that_a_kind_leaves_unused_are_not_counted_but_the_job_hears_all_of_them():
+    s = settings("[machines.one]\ncores = 4\n[machines.own]\ncores = 4\nkinds.browser = { idle = 0 }\n"
+                 "[kinds.browser]\ncores = 2\nidle = 1\n")  # fmt: skip
+    part = running_part(job("a", "browser"), "one", [], s, seen(4), NOW)
+    assert (part["cores"], part["told"]) == (1, 2)
+    assert len(turn([job(f"b{n}", "browser") for n in range(6)], s, {"one": seen(4)}).grants) == 4
+    assert len(turn([job(f"b{n}", "browser") for n in range(6)], s, {"own": seen(4)}).grants) == 2  # one machine counts all
+    three, one = job("c", "browser", asked={"cores": 3}), job("d", "browser", asked={"cores": 1})
+    assert [running_part(j, "one", [], s, seen(4), NOW)["cores"] for j in (three, one, job("n", asked={"cores": 2}))] == [2, 1, 2]
+    whole = running_part(job("e", "time"), "one", [], s, seen(4), NOW)
+    assert whole["cores"] == whole["told"] == 4

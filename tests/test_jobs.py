@@ -495,3 +495,11 @@ def test_work_for_a_quiet_moment_goes_last(farm: Farm):
     assert "only when nobody else waits" in farm.dibs("status", "--no-look").stdout
     go.touch()
     assert [p.wait(20) for p in (first, quiet, other)] == [0, 0, 0] and log.read_text() == "other\nquiet\n"
+
+
+def test_a_job_hears_all_its_cores_when_fewer_are_counted(farm: Farm):
+    farm.settings(SETTINGS.replace("[projects]", "[kinds.node]\ncores = 3\nidle = 1\n[projects]"))
+    p = farm.start("run", "--on", "small", "--", "sh", "-c", 'echo "$DIBS_CORES"; sleep 2')
+    state = farm.until(lambda s: len(s["running"]) == 1)
+    assert next(m for m in state["machines"] if m["name"] == "small")["booked"] == 2
+    assert p.communicate(timeout=20)[0] == "3\n"

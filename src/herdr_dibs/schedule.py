@@ -31,7 +31,9 @@ class Turn:
 
 
 def requirements(job: dict, settings: Settings, machine: str = "") -> dict:
-    """What the job needs, on this machine if one is given. The most specific word wins."""
+    """What the job needs, on this machine if one is given. The most specific word wins.
+
+    `cores` is what it counts for; `told` is what the job hears that it may use."""
     base, kind = job["base"], job["kind"]
     req = {**DEFAULTS, **KINDS.get(base, {}), **settings.kinds.get(base, {}), **job.get("file", {})}
     if kind != base:
@@ -39,7 +41,11 @@ def requirements(job: dict, settings: Settings, machine: str = "") -> dict:
     if machine:
         own = settings.machines[machine]["kinds"]
         req |= own.get(base, {}) | (own.get(kind, {}) if kind != base else {})
-    return req | job.get("asked", {})
+    req |= job.get("asked", {})
+    req["told"] = req["cores"]
+    if req["cores"] != "all" and req["idle"]:
+        req["cores"] = max(min(1, req["cores"]), req["cores"] - req["idle"])
+    return req
 
 
 def split_needs(req: dict, settings: Settings) -> tuple[list[str], list[str]]:
@@ -330,9 +336,11 @@ def running_part(job: dict, machine: str, devices: list[str], settings: Settings
     if machine and cores == "all":
         m = settings.machines[machine]
         cores = (m["cores"] or (measured or {}).get("cores", 1)) - m["keep"]
+    told = cores if req["told"] == "all" else req["told"]
     return {
         "status": "running", "machine": machine, "devices": devices, "started": now,
-        "cores": cores if machine else 0, "mem": req["mem"] if machine else 0.0, "vram": req["vram"] if machine else 0.0,
+        "cores": cores if machine else 0, "told": told if machine else 0,
+        "mem": req["mem"] if machine else 0.0, "vram": req["vram"] if machine else 0.0,
         "alone": bool(req["alone"] and machine), "overdue": req["overdue"],
     }  # fmt: skip
 
