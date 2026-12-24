@@ -579,3 +579,15 @@ def test_a_job_whose_program_vanished_from_the_line_is_said_never_to_have_starte
     assert state["failures"][0]["what"] == "connection lost, never started"
     long.terminate()
     long.wait(15)
+
+
+def test_a_folder_name_that_says_nothing_is_no_project(farm: Farm):
+    (farm.tmp / "copy" / "test").mkdir(parents=True)
+    script = farm.tmp / "copy" / "test" / "remote.sh"
+    script.write_text("#!/bin/sh\necho ran\n")
+    script.chmod(0o755)
+    few = ("--mem", "0", "--cores", "0.1")
+    r = farm.dibs("run", *few, "--", str(script))
+    assert r.stdout == "ran\n" and "counts as a project called 'test'" in r.stderr and "--project NAME" in r.stderr
+    r = farm.dibs("run", *few, "--project", "thing", "--", str(script))
+    assert r.stdout == "ran\n" and "counts as" not in r.stderr

@@ -17,6 +17,9 @@ from .model import EXIT_NO_HOME, KINDS, NAME, DibsError, amounts, seconds
 from .remote import probe
 from .settings import PROJECT_FILE, config_dir, home_name, known_devices, project_file, project_of, read_toml, remember_devices
 
+# Folders that say nothing about the project. Jobs of several projects would share one turn, or one project would get two.
+NO_NAMES = {"bin", "build", "check", "checks", "scratch", "scratchpad", "script", "scripts", "src", "temp", "test", "tests", "tmp", "tools"}
+
 
 def cores(value: str) -> object:
     return "all" if value == "all" else float(value) if "." in value else int(value)
@@ -109,6 +112,9 @@ def make_job(args: argparse.Namespace, command: str) -> dict:
     cwd = Path.cwd()
     project, top = project_of(cwd, command)
     own = project_file(top)
+    if top is None and not args.project and project.lower() in NO_NAMES:
+        client.say(f"this job counts as a project called {project!r}, because its folder is not in git. Projects take turns, so "
+                   "say whose turn it is: --project NAME")  # fmt: skip
     kind = getattr(args, "kind", "")
     chain, base = {}, kind
     kinds = own.get("kinds", {})
