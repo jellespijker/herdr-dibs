@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
-from statistics import median
 
-from .model import DEFAULTS, KINDS
+from .model import DEFAULTS, KINDS, median
 from .settings import Settings
 
 FRESH = 120.0  # a measurement older than this is not trusted
@@ -22,12 +20,13 @@ AGAIN_AFTER = float(os.environ.get("DIBS_AGAIN_AFTER", 45))  # seconds between t
 STICKY_FOR = 60.0  # how long a build waits for the machine with its earlier build
 
 
-@dataclass
 class Turn:
-    grants: list[tuple[str, str, list[str]]] = field(default_factory=list)  # job, machine, devices
-    line: list[str] = field(default_factory=list)  # waiting jobs in order
-    why: dict[str, str] = field(default_factory=dict)  # what a waiting job waits for
-    kept: dict[str, str] = field(default_factory=dict)  # machine -> job it is kept free for
+    """grants: job, machine, devices. line: waiting jobs in order. why: what a waiting job waits for. kept: machine -> the job
+    it is kept free for."""
+
+    def __init__(self, grants: list[tuple[str, str, list[str]]] | None = None, line: list[str] | None = None,
+                 why: dict[str, str] | None = None, kept: dict[str, str] | None = None):  # fmt: skip
+        self.grants, self.line, self.why, self.kept = grants or [], line or [], why or {}, kept or {}
 
 
 def requirements(job: dict, settings: Settings, machine: str = "") -> dict:

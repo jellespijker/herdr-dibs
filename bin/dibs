@@ -8,6 +8,6 @@ if sys.version_info < (3, 11):  # noqa: UP036 - says so cleanly on an older Pyth
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "src"))
 
-from herdr_dibs.cli import main  # noqa: E402
+from herdr_dibs.start import main  # noqa: E402
 
 sys.exit(main())

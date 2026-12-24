@@ -8,7 +8,6 @@ import os
 import queue
 import random
 import re
-import secrets
 import shutil
 import signal
 import socket
@@ -188,7 +187,7 @@ class Run:
     """`dibs run`: wait for a place, run the command, give the place back."""
 
     def __init__(self, job: dict, command: list[str], full_code: int | None, offline_ok: bool, needs_device: bool, pinned: bool):
-        self.job = {"id": secrets.token_hex(6), "from": socket.gethostname(), **job}
+        self.job = {"id": os.urandom(6).hex(), "from": socket.gethostname(), **job}
         self.command, self.full_code, self.pinned = command, full_code, pinned
         self.offline_ok = offline_ok or not needs_device
         self.inbox: queue.Queue = queue.Queue()
@@ -506,7 +505,7 @@ class Hold:
     """`dibs hold`: wait for a device, then leave; the home keeps it until its time is over."""
 
     def __init__(self, job: dict):
-        self.job = {"id": secrets.token_hex(6), "from": socket.gethostname(), **job}
+        self.job = {"id": os.urandom(6).hex(), "from": socket.gethostname(), **job}
 
     def run(self) -> int:
         home = connect(broken=PATIENCE)

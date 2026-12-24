@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import os
 import queue
-import secrets
 import shlex
 import shutil
 import signal
@@ -142,7 +141,7 @@ def remote(host: str, text: str, *args: str) -> list[str]:
 class There:
     def __init__(self, script: str):
         self.host, self.folder = job_place()
-        self.id = secrets.token_hex(4)
+        self.id = os.urandom(4).hex()
         values = {k: os.environ[k] for k in PASSED_ON if os.environ.get(k)}
         self.script = ("".join(f"export {k}={shlex.quote(v)}\n" for k, v in values.items()) + script + "\n").encode()
         self.got = {"o": 0, "e": 0}

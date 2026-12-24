@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 EXIT_USAGE = 64
 EXIT_NO_HOME = 69  # a device is needed and the home cannot be reached
@@ -95,3 +96,12 @@ def clock(secs: float) -> str:
     if s >= 3600:
         return f"{s // 3600}h{s % 3600 // 60:02d}m"
     return f"{s // 60}:{s % 60:02d}"
+
+
+def median(values: Iterable[float]) -> float:
+    """As in `statistics`, which takes more memory than the rest of a waiting job together."""
+    v = sorted(values)
+    if not v:
+        raise ValueError("no values")
+    half = len(v) // 2
+    return v[half] if len(v) % 2 else (v[half - 1] + v[half]) / 2

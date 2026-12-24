@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import subprocess
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
 
@@ -170,6 +169,8 @@ def probe(hosts: dict[str, str]) -> dict[str, dict | None]:
     """Measures several machines at the same time; None for one that does not answer."""
     if not hosts:
         return {}
+    from concurrent.futures import ThreadPoolExecutor  # only here: a job that waits for hours should stay small
+
     with ThreadPoolExecutor(max_workers=len(hosts)) as pool:
         return dict(zip(hosts, pool.map(measure, hosts.values()), strict=True))
 

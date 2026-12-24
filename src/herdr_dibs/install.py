@@ -9,10 +9,7 @@ import json
 import os
 import shutil
 import subprocess
-import tarfile
-import tempfile
 import time
-import zipapp
 from collections.abc import Callable
 from pathlib import Path
 
@@ -32,7 +29,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), {path!r}))
-from herdr_dibs.cli import main
+from herdr_dibs.start import main
 
 sys.exit(main())
 """
@@ -71,10 +68,13 @@ def swap(place: str) -> str:
 
 def program() -> bytes:
     """The whole command as one file."""
+    import tempfile  # here, because every waiting job loads this file
+    import zipapp
+
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / "src"
         shutil.copytree(ROOT / "src" / "herdr_dibs", src / "herdr_dibs", ignore=shutil.ignore_patterns("__pycache__"))
-        (src / "__main__.py").write_text("import sys\nfrom herdr_dibs.cli import main\nsys.exit(main())\n")
+        (src / "__main__.py").write_text("import sys\nfrom herdr_dibs.start import main\nsys.exit(main())\n")
         out = Path(tmp) / "dibs.pyz"
         zipapp.create_archive(src, out, interpreter="/usr/bin/env python3")
         return out.read_bytes()
@@ -82,6 +82,8 @@ def program() -> bytes:
 
 def push(host: str, files: dict[str, tuple[bytes, int]], then: str = "true") -> None:
     """Writes files under the home folder of another computer."""
+    import tarfile
+
     pack = io.BytesIO()
     with tarfile.open(fileobj=pack, mode="w") as tar:
         for name, (data, mode) in files.items():

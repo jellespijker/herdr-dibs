@@ -6,7 +6,6 @@ import contextlib
 import fcntl
 import json
 import os
-import secrets
 import select
 import signal
 import sys
@@ -435,7 +434,7 @@ class Connection:
             job |= {
                 "also": mine if here_too else [],
                 "on": [n for n in names if n not in settings.devices], "on_devices": [n for n in names if n in settings.devices],
-                "status": "waiting", "since": now, "machine": "", "devices": [], "session": secrets.token_hex(8),
+                "status": "waiting", "since": now, "machine": "", "devices": [], "session": os.urandom(8).hex(),
                 "project": settings.groups.get(job["project"], job["project"]), "started": None,
             }  # fmt: skip
             reason = impossible(job, settings)
@@ -478,7 +477,7 @@ class Connection:
         return True
 
     def attach(self, message: dict) -> None:
-        session = secrets.token_hex(8)
+        session = os.urandom(8).hex()
         alive = self.store.take_alive(session)
         with self.store.open() as state:
             job = state["jobs"].get(message["id"])

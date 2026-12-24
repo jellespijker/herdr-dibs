@@ -136,3 +136,12 @@ def test_a_new_user_gets_help_and_hears_that_there_is_no_agent_yet(farm: Farm, t
     (new / ".claude").mkdir()
     r = farm.dibs("install-skill", env={"HOME": str(new)})
     assert "no agent" not in r.stdout and (new / ".claude/skills/herdr-dibs/SKILL.md").is_file()
+
+
+def test_a_job_that_waits_loads_no_large_parts_of_python():
+    """Some fifty of them can wait at once, each with a program here and one on the home."""
+    heavy = {"inspect", "logging", "statistics", "dataclasses", "decimal", "zipfile", "tarfile", "tempfile", "asyncio"}
+    for part in ("cli", "home"):
+        code = f"import sys; sys.path.insert(0, 'src'); import herdr_dibs.{part}; print(*sys.modules)"
+        r = subprocess.run([sys.executable, "-c", code], cwd=Path(DIBS[1]).parents[1], capture_output=True, text=True, timeout=20)
+        assert r.returncode == 0 and not heavy.intersection(r.stdout.split()), heavy.intersection(r.stdout.split())

@@ -6,9 +6,8 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from statistics import median
 
-from .model import clock
+from .model import clock, median
 
 ENOUGH = 3  # the same work on both machines, this many different pieces, before a speed is called known
 SAMPLES = 5  # measured jobs before an amount is suggested
