@@ -13,7 +13,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import PROTOCOL, __version__
+from . import PROTOCOL, TROUBLE, __version__
 from .advice import advise, tip
 from .model import EXIT_FULL, EXIT_USAGE, GRACE, KINDS, DibsError, clock
 from .schedule import (
@@ -765,4 +765,7 @@ def main() -> int:
             connection.send(**answer(connection.store, first))
     except DibsError as err:
         connection.send(ev="error", text=str(err), code=err.code)
+    except OSError as err:  # such as a full disk. Not an "error" for the client: that would end a job that can wait for better times
+        print(f"{TROUBLE}{err}", file=sys.stderr)
+        return 1
     return 0

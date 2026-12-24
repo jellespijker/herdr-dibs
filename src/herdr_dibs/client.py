@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import PROTOCOL
+from . import PROTOCOL, TROUBLE
 from .model import EXIT_FULL, EXIT_NO_HOME, EXIT_UNREACHABLE, GRACE, DibsError, clock
 from .remote import JOB_DIR, clean_env, measure, probe, ssh_command, sweep, tidy
 from .settings import home_name, remember_devices, state_dir
@@ -95,6 +95,16 @@ class Home:
             except (BrokenPipeError, ValueError, OSError):
                 pass
 
+    def trouble(self) -> str:
+        """After the connection was lost: what the home could not do, such as write to a full disk. "" when it did not say."""
+        try:
+            self.process.wait(1)
+        except subprocess.TimeoutExpired:
+            pass
+        os.set_blocking(self.process.stderr.fileno(), False)  # something else may keep it open
+        said = (self.process.stderr.read() or b"").decode(errors="replace").splitlines()
+        return next((line.removeprefix(TROUBLE) for line in reversed(said) if line.startswith(TROUBLE)), "")
+
     def close(self) -> None:
         with self.lock:
             try:
@@ -150,7 +160,7 @@ def ask(**message: object) -> dict:
         home.send(**{"from": socket.gethostname()}, **message)
         kind, event = home.inbox.get(timeout=20)
         if kind != "home":
-            raise NoHome("it stopped answering")
+            raise NoHome(home.trouble() or "it stopped answering")
         if event["ev"] == "error":
             raise DibsError(event["text"], event["code"])
         return event
@@ -201,6 +211,7 @@ class Run:
         self.arrived = self.began = time.time()
         self.until = self.arrived + self.job.get("asked", {}).get("wait", 900.0)  # the home tells the real one
         self.over = self.entered = False
+        self.trouble = ""
 
     # Without a home.
 
@@ -258,7 +269,8 @@ class Run:
         return None
 
     def no_place(self) -> int:
-        say(f"no place after {clock(time.time() - self.arrived)}: the home could not be reached")
+        why = f"do its work ({self.trouble})" if self.trouble else "be reached"
+        say(f"no place after {clock(time.time() - self.arrived)}: the home could not {why}")
         return self.done(EXIT_FULL if self.full_code is None else self.full_code, "no place in time")
 
     # The job itself.
@@ -355,7 +367,10 @@ class Run:
             if not self.home and not self.child and time.time() > self.until:
                 return self.no_place()
             if kind == "lost" and value is self.home:
-                self.home = None
+                self.home, trouble = None, value.trouble()
+                if trouble and trouble != self.trouble:
+                    say(f"the home cannot do its work ({trouble}); this job {'runs on' if self.child else 'keeps waiting'}")
+                self.trouble = trouble or self.trouble
                 threading.Thread(target=self.reattach, daemon=True).start()
             elif kind == "back":
                 self.home = value
@@ -517,7 +532,7 @@ class Hold:
                 home.send(op="ping")
                 continue
             if kind == "lost":
-                raise NoHome("the connection was lost")
+                raise NoHome(home.trouble() or "the connection was lost")
             if event["ev"] == "waiting":
                 say(event["text"])
             elif event["ev"] in ("full", "error"):

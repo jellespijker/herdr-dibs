@@ -240,3 +240,18 @@ def test_a_long_line_goes_on_when_somebody_keeps_the_lock_for_a_moment(farm: Far
     jobs = [farm.start("run", "--on", "big", "--label", f"w{n}", "--", "true") for n in range(12)]
     assert [p.wait(40) for p in jobs] == [0] * 12
     assert farm.status()["waiting"] == farm.status()["running"] == []
+
+
+def test_a_home_that_cannot_write_says_why_and_the_job_goes_on_when_it_can_again(farm: Farm):
+    lock = farm.tmp / "state/lock"
+    farm.status()
+    lock.unlink()
+    lock.mkdir()  # as with a full disk: the program starts, but cannot do its work
+    r = farm.dibs("status", "--no-look")
+    assert r.returncode == 69 and str(lock) in r.stderr
+    p = farm.start("run", "--on", "small", "--", "echo", "ran")
+    time.sleep(4)
+    assert p.poll() is None
+    lock.rmdir()
+    out, err = p.communicate(timeout=40)
+    assert (p.returncode, out) == (0, "ran\n") and err.count("the home cannot do its work") == 1
