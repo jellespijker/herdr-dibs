@@ -160,6 +160,10 @@ Reading a device's status or logs needs no place.
 "The home does not answer" or "connection lost" on stderr: the network failed. `dibs` keeps your place in line and your running job, and
 comes back by itself. Do not stop or restart it.
 
+"Running without a place" means that the home stayed away. The job then knows no machine: `$DIBS_JOB` is `offline`, and
+`$DIBS_MACHINE`, `$DIBS_HOST` and `$DIBS_DIR` are empty. Let a script for heavy work stop there, so that it does not land on this
+computer: `[ "$DIBS_JOB" != offline ] || exit 75`.
+
 `dibs status` shows everything: for each waiting job how long it has waited, how long it waits at most, and which agent sent it.
 The label is visible to all, so no secrets in it. In a temporary copy of a project, add
 `--project NAME`, or it counts as another project.
