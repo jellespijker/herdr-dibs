@@ -161,9 +161,13 @@ def link(dest: Path, source: Path, remove: bool) -> str:
 def install_skill(args: argparse.Namespace) -> int:
     need_checkout()
     print(copy_command(args.uninstall))
-    for folder in SKILL_HOMES.values():
-        if (Path.home() / folder).parent.is_dir():
-            print(link(Path.home() / folder / "herdr-dibs", SKILL, args.uninstall))
+    folders = [Path.home() / folder for folder in SKILL_HOMES.values()]
+    known = [folder for folder in folders if folder.parent.is_dir()]
+    for folder in known:
+        print(link(folder / "herdr-dibs", SKILL, args.uninstall))
+    if not known and not args.uninstall:
+        looked = ", ".join(f"~/{folder.parent.relative_to(Path.home())}" for folder in folders)
+        print(f"no agent was found to teach (looked for {looked}); start one once, then run this again")
     return 0
 
 

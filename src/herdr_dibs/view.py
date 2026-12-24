@@ -33,6 +33,10 @@ def whom_to_ask(state: dict, job_id: str) -> str:
     return "\n".join(out)
 
 
+def jobs_text(n: int) -> str:
+    return f"{n} job{'s' * (n != 1)}"
+
+
 def cores_text(j: dict) -> str:
     """For how many cores it counts, which may differ from machine to machine; "" from a home that does not say it."""
     known = set((j.get("counts") or {}).values()) or ({j["cores"]} if j.get("cores") and j["status"] == "running" else set())
@@ -113,12 +117,12 @@ def text(state: dict) -> str:
 def advice(a: dict) -> str:
     if not a["jobs"]:
         return "Nothing measured yet. Every job that runs through dibs is measured by itself; look again later."
-    out = [f"From {a['jobs']} jobs in the last {a['days']:g} days."]
+    out = [f"From {jobs_text(a['jobs'])} in the last {a['days']:g} days."]
     out += ["", "Suggestions:", *(f"  - {s}" for s in a["suggestions"])] if a["suggestions"] else ["", "No suggestions yet."]
     for kind, k in a["kinds"].items():
         used = k["used"]
         uses = f"; {used['jobs']} measured: up to {used['cores']:g} of {used['given']:g} cores, {used['mem']:g} GB" if used else ""
-        out.append(f"\n{kind}, {k['jobs']} jobs{uses}")
+        out.append(f"\n{kind}, {jobs_text(k['jobs'])}{uses}")
         known = sum(m["pieces"] >= a["enough"] for m in k["machines"].values())
         for name, m in sorted(k["machines"].items(), key=lambda x: (x[1]["pieces"] < a["enough"], x[1]["times"] or 0)):
             if m["pieces"] >= a["enough"] and known > 1:
@@ -128,7 +132,7 @@ def advice(a: dict) -> str:
                 few = f" ({m['pieces']} of {a['enough']} the same)" if m["pieces"] < a["enough"] else ", nothing to compare it with"
                 speed = f"speed not known yet{few}"
             wait = f", waited {clock(m['waited'])}" if m["waited"] is not None else ""
-            out.append(f"  {name:<16} {speed}; {m['jobs']} jobs, {clock(m['hours'] * 3600)} in all{wait}")
+            out.append(f"  {name:<16} {speed}; {jobs_text(m['jobs'])}, {clock(m['hours'] * 3600)} in all{wait}")
     if a["same"]:
         out.append("\nThe same job on different machines:")
         for w in a["same"]:

@@ -124,3 +124,15 @@ def test_starting_while_updates_come_in(farm: Farm, tmp_path: Path):
     while update.poll() is None or len(codes) < 5:
         codes.append(subprocess.run([home / ".local/bin/dibs", "--version"], capture_output=True).returncode)
     assert set(codes) == {0} and update.returncode == 0
+
+
+def test_a_new_user_gets_help_and_hears_that_there_is_no_agent_yet(farm: Farm, tmp_path: Path):
+    new = tmp_path / "new"
+    new.mkdir()
+    r = farm.dibs()
+    assert r.returncode == 0 and "COMMAND" in r.stdout and "status" in r.stdout
+    r = farm.dibs("install-skill", env={"HOME": str(new)})
+    assert r.returncode == 0 and "no agent was found to teach" in r.stdout and "~/.claude" in r.stdout
+    (new / ".claude").mkdir()
+    r = farm.dibs("install-skill", env={"HOME": str(new)})
+    assert "no agent" not in r.stdout and (new / ".claude/skills/herdr-dibs/SKILL.md").is_file()
