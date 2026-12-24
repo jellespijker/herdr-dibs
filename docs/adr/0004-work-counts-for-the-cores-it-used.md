@@ -12,6 +12,7 @@ In a replay of that day the average wait went from 494 to 256 seconds, and it wa
 
 - **The middle of the last runs instead of the most**: the same waits, but machines too full twice as often.
 - **New work for exactly what similar work used**: 15 % shorter waits instead of 6 %, but machines too full 2.5 times as often (six runs each), because now and then new work is much heavier than the rest.
+- **Without the `idle` of a kind for work that is known**: a browser job that used 1.4 of its 2 cores counts for 1 where `idle = 1`. Counting all 1.4 made machines too full a third less often, but all waits 21 % longer (six runs each). Who wants that on one machine sets `idle = 0` there.
 - **A new rule for whose turn it is**, which also counted what was used: it gained less, and made the busiest hours worse.
 - **Asking agents to lower `--cores`**: done for days with a hint, and most jobs still asked too much.
 
