@@ -217,3 +217,26 @@ def test_the_state_is_only_read_again_when_it_changed(tmp_path: Path):
     with Store(tmp_path / "state").open() as state:
         state["off"] = []
     assert store.look(store.stamp())["off"] == []
+
+
+def test_nothing_is_written_when_nothing_changed_and_the_lock_can_be_seen(tmp_path: Path):
+    store = Store(tmp_path / "state")
+    with store.open() as state:
+        state["used"] = {"b": 1.25, "a": 1 / 3}
+        assert Store(tmp_path / "state").in_use()
+    assert not store.in_use()
+    before = store.stamp()
+    with store.open() as state:
+        assert state["used"] == {"b": 1.25, "a": 1 / 3}
+    assert store.stamp() == before
+    with store.open() as state:
+        state["used"]["a"] = 2
+    assert store.stamp() != before
+
+
+def test_a_long_line_goes_on_when_somebody_keeps_the_lock_for_a_moment(farm: Farm):
+    farm.start("run", "--on", "big", "--cores", "all", "--label", "long", "--", "sleep", "3")
+    farm.until(lambda s: names(s, "running") == ["long"])
+    jobs = [farm.start("run", "--on", "big", "--label", f"w{n}", "--", "true") for n in range(12)]
+    assert [p.wait(40) for p in jobs] == [0] * 12
+    assert farm.status()["waiting"] == farm.status()["running"] == []

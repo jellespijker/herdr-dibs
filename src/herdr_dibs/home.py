@@ -39,6 +39,7 @@ PROBE_EVERY = 30.0
 SILENT = 60.0  # a client that says nothing this long is gone
 KEEP_EVENTS = 200
 LISTEN = 25.0  # seconds without new places after jobs came back that the home had forgotten: others may still run
+BEHIND = 4.0  # seconds that a job leaves the giving of turns to another one that is busy with it
 TURN_EVERY = 1.0  # seconds; time passes, so the line is judged again also when nothing changed
 BACK_WITHIN = 600.0  # who comes back so soon after "no place in time" goes on with the time it has waited
 KEEP_DAYS = 90  # of the history
@@ -56,6 +57,7 @@ class Store:
         folder.chmod(0o700)
         self.path = folder / "state.json"
         self.seen: tuple[str, dict] = ("", {})
+        self.text = ""  # the file as it was read last
         self.turn: tuple[Turn, float] | None = None  # judged while the lock is held; written down when it is let go
 
     @contextlib.contextmanager
@@ -63,10 +65,10 @@ class Store:
         with open(self.folder / "lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             state = self.read()
-            before = json.dumps(state, sort_keys=True)
+            before = self.text
             self.turn = None
             yield state
-            if json.dumps(state, sort_keys=True) != before:
+            if json.dumps(state) != before:  # the order of the keys stays the same from file to file
                 self.write(self.path, state)
             if self.turn:
                 turn, at = self.turn
@@ -80,6 +82,15 @@ class Store:
         except OSError:  # a full disk: the old file is still whole
             tmp.unlink(missing_ok=True)
             raise
+
+    def in_use(self) -> bool:
+        """Somebody holds the lock at this moment."""
+        with open(self.folder / "lock", "w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+        return False
 
     def quiet_for(self, now: float) -> float:
         """Seconds in which nobody reached the home; 0 when that is not remarkable."""
@@ -100,8 +111,10 @@ class Store:
         return Turn(line=last["line"], why=last["why"]) if fresh else None
 
     def read(self) -> dict:
+        self.text = ""
         try:
-            state = json.loads(self.path.read_text())
+            self.text = self.path.read_text()
+            state = json.loads(self.text)
         except FileNotFoundError:
             state = {}
         except ValueError:
@@ -494,7 +507,7 @@ class Connection:
         """Until the job is done: give turns, pass on what concerns this job, listen.
 
         `told`: when the place began that the client knows of. A second place, after 75, begins at another time."""
-        stamp, passed, spoken, began, settings = -1, 0.0, 0.0, time.time(), self.settings()
+        stamp, passed, behind, spoken, began, settings = -1, 0.0, 0.0, 0.0, time.time(), self.settings()
         while True:
             now = time.time()
             for message in self.receive(0 if stamp == -1 else 0.3):
@@ -516,7 +529,10 @@ class Connection:
                         spoken = now
                         self.send(ev="waiting", text=self.waiting_text(state, turn, job, now))
                     continue
-            passed = now
+            elif stamp != -1 and now - (behind or now) < BEHIND and self.store.in_use():
+                behind = behind or now
+                continue  # after a change all jobs come here at once; one gives the turns, the others read them in a moment
+            passed, behind = now, 0.0
             with self.store.open() as state:
                 turn = self.store.judged(self.store.stamp(), now) or give_turns(self.store, state, settings, now)
                 job = state["jobs"].get(job_id)
