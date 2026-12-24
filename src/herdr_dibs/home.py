@@ -209,10 +209,11 @@ def same_job(job: dict) -> str:
 
 
 def waited_before(state: dict, job: dict, now: float) -> float:
-    """Many scripts try again after "no place in time". Without this they would start at the end of the line each time,
-    and in a line longer than their wait never get a turn. Counts once, and not the time between."""
+    """Many scripts try again after "no place in time", and agents start a waiting job again to change what it asks for.
+    Without this they would start at the end of the line each time. Counts once, and not the time between. Time that was
+    waited for a quiet moment only counts for that again."""
     state["waited"] = [w for w in state["waited"] if now - w["at"] <= BACK_WITHIN]
-    mine = [w for w in state["waited"] if same_job(job) and w["job"] == same_job(job)]
+    mine = [w for w in state["waited"] if same_job(job) and w["job"] == same_job(job) and (job.get("spare") or not w.get("spare"))]
     if not mine:
         return 0.0
     longest = max(mine, key=lambda w: w["secs"])
@@ -223,6 +224,8 @@ def waited_before(state: dict, job: dict, now: float) -> float:
 def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int | None = None, left: bool = False) -> None:
     """`left`: something of it may still run on its machine; the next job there ends that first."""
     event(state, job, what, now, code)
+    if job["status"] == "waiting" and what in ("no place in time", "gave up") and same_job(job):
+        state["waited"].append({"job": same_job(job), "secs": now - job["since"], "at": now, "spare": bool(job.get("spare"))})
     if left and job["machine"]:
         state["sweeps"].append({"id": job["id"], "machine": job["machine"], "at": now})
     if job["status"] == "running" and job["machine"]:
@@ -528,8 +531,6 @@ class Connection:
                         if same_job(job):
                             text += f". Start it again within {BACK_WITHIN / 60:.0f} minutes and it keeps the time it has waited"
                         self.send(ev="full", text=text, code=EXIT_FULL)
-                        if same_job(job):
-                            state["waited"].append({"job": same_job(job), "secs": now - job["since"], "at": now})
                         leave(self.store, state, job, "no place in time", now, EXIT_FULL)
                         return
                     self.ask_probe(state, settings, job, now)

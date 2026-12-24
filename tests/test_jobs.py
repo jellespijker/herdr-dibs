@@ -443,6 +443,20 @@ def test_who_got_no_place_in_time_goes_on_with_the_time_it_waited(farm: Farm):
     assert state["waiting"][0]["label"] == "mine" and 19 <= state["waiting"][0]["wait"] <= 22
 
 
+def test_who_stops_a_waiting_job_and_starts_it_again_goes_on_with_its_time(farm: Farm):
+    """To ask for fewer cores, or because its agent's computer ran out of memory."""
+    farm.start("run", "--on", "big", "--cores", "all", "--label", "long", "--", "sleep", "60")
+    farm.until(lambda s: names(s, "running") == ["long"])
+    first = farm.start("run", "--on", "big", "--label", "mine", "--", "true")
+    farm.until(lambda s: s["waiting"] and s["waiting"][0]["secs"] >= 4)
+    farm.start("run", "--on", "big", "--label", "other", "--", "true")
+    first.send_signal(signal.SIGTERM)
+    assert first.wait(20) == 143
+    farm.start("run", "--on", "big", "--cores", "2", "--label", "mine", "--", "true")
+    state = farm.until(lambda s: len(s["waiting"]) == 2)
+    assert next(j for j in state["waiting"] if j["label"] == "mine")["secs"] >= 4
+
+
 def test_the_time_waited_counts_only_for_a_while_and_only_from_the_same_folder():
     from herdr_dibs.home import waited_before
 
@@ -452,6 +466,9 @@ def test_the_time_waited_counts_only_for_a_while_and_only_from_the_same_folder()
     assert waited_before({"waited": [old]}, job, 1700.0) == 0
     assert waited_before({"waited": [old]}, {**job, "checkout": "here:/b"}, 1500.0) == 0
     assert waited_before({"waited": [{**old, "job": ""}]}, {**job, "label": ""}, 1500.0) == 0
+    assert waited_before({"waited": [{**old, "spare": True}]}, job, 1500.0) == 0  # quiet work does not pass others this way
+    assert waited_before({"waited": [{**old, "spare": True}]}, {**job, "spare": True}, 1500.0) == 900
+    assert waited_before({"waited": [old]}, {**job, "spare": True}, 1500.0) == 900
 
 
 def test_a_stopped_job_leaves_the_line_also_when_its_connection_just_broke(farm: Farm):

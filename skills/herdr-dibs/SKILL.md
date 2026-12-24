@@ -192,9 +192,9 @@ On such a machine:
 
 So you start sooner with a small honest `--cores`, a steady label and no `--on`.
 
-**After "no place in time"** (exit 76) the same job, with the same label and from the same folder, keeps the time it has waited when
-you start it again within 10 minutes. Stopping a waiting job yourself loses that time, so do not do it to start afresh. In a long
-line, ask for a long `--wait` instead of a loop of tries. And first ask whether you still need the job: when the code
+**A job that left the line**, by "no place in time" (exit 76) or because it was stopped, keeps the time it has waited when you start
+it again within 10 minutes with the same label, kind and folder. So you can stop a waiting job to give it fewer cores. Time in the
+line for quiet work only counts for quiet work. In a long line, ask for a long `--wait` instead of a loop of tries. And first ask whether you still need the job: when the code
 has changed since, or a newer job tests the same, stop the old one, so that the line gets shorter for all.
 
 ## Work that can wait
