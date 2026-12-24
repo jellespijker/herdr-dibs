@@ -123,6 +123,12 @@ def test_reasons(measured: dict, why: str):
     assert why in turn([job("a", "build")], measured={"big": measured, "small": seen(4)}).why["a"]
 
 
+def test_a_machine_that_is_not_measured_because_of_a_measurement_is_called_that():
+    alone = running(job("r", "time"), "big") | {"alone": True}
+    old = {"big": seen(at=NOW - 500), "small": seen(4)}
+    assert "a time job has it to itself" in turn([alone, job("a", on=["big"])], measured=old).why["a"]
+
+
 def test_what_can_never_be_is_said_at_once():
     s = settings()
     assert "has the label 'windows'" in impossible(job("a", asked={"needs": ["windows"]}), s)

@@ -83,7 +83,7 @@ def test_waiting_says_who_holds_the_machines(farm: Farm):
     farm.until(lambda s: s["running"])
     r = farm.dibs("run", "--on", "big", "--wait", "1s", "--full-code", "9", "--", "true")
     assert r.returncode == 9
-    assert "number 1 of 1 in line; big: in use. Now: big: game (long)" in r.stderr and "no place after" in r.stderr
+    assert "number 1 of 1 in line; big: a time job has it to itself. Now: big: game (long)" in r.stderr and "no place after" in r.stderr
     assert farm.status()["failures"][0]["what"] == "no place in time"
 
 

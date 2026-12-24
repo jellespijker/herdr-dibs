@@ -106,6 +106,8 @@ def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings
             return "the script could not reach it", 0.0
         if now - tried[1] < AGAIN_AFTER:
             return "the script could not reach it; it gets one more try soon", 0.0
+    if alone := [j for j in there if j["alone"]]:  # before the next line: nobody measures a machine that is not to be disturbed
+        return f"a {alone[0]['kind']} job has it to itself", 0.0
     if not measured or now - measured["at"] > FRESH:
         return "not checked yet", 0.0
     if not measured["up"]:
@@ -124,7 +126,7 @@ def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings
         return "no graphics card", 0.0
     if req["mem"] > (m.get("mem") or measured["mem_total"]):
         return "too little memory", 0.0
-    if any(j["alone"] for j in there) or (req["alone"] and there):
+    if req["alone"] and there:
         return "in use", 0.0
     if m["jobs"] and len(there) >= m["jobs"]:
         return f"has its {m['jobs']} job{'s' * (m['jobs'] != 1)}, the most it may have", 0.0
