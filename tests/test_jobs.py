@@ -513,6 +513,6 @@ def test_the_memory_of_earlier_runs_counts(farm: Farm):
            "kind": "node", "machine": "big", "devices": [], "from": "x", "used": {"cores": 1, "mem": 30.0}}  # fmt: skip
     (farm.tmp / "state/history.jsonl").write_text(json.dumps(row) + "\n")
     farm.dibs("status")  # measures the machine
-    r = farm.dibs("run", "--project", "game", "--label", "pages", "--wait", "10s", "--", "true")
+    r = farm.dibs("run", "--kind", "node", "--project", "game", "--label", "pages", "--wait", "10s", "--", "true")
     assert r.returncode == 76 and "too little free memory for the 30 GB it used before" in r.stderr
-    assert farm.dibs("run", "--project", "game", "--label", "other", "--", "true").returncode == 0
+    assert farm.dibs("run", "--kind", "node", "--project", "game", "--label", "other", "--", "true").returncode == 0
