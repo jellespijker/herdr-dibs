@@ -305,6 +305,8 @@ class Run:
             sweep(place["ssh"], old)
         if self.spoke:
             say(f"starts on {' and '.join(x for x in [place['machine'], *place['devices']] if x)}")
+        if place.get("tip"):
+            say(place["tip"])
         self.set_guard()
         self.start({
             "DIBS_JOB": self.job["id"], "DIBS_MACHINE": place["machine"], "DIBS_HOST": place["ssh"],

@@ -118,6 +118,8 @@ dibs advice --json   # the same for a script
   runs. The first time `dibs` cannot know: say `--mem 10G` when a job needs more than 2 GB, such as several browser pages at once.
 - An equal label also makes your job start sooner: `dibs` then knows how long it takes, and lets a short job use a machine that
   is being emptied for a large one. "other" or a cut-off command as a label does not help.
+- When a job starts, `dibs` says so if its `--cores` is clearly wrong by its last runs ("counts for 10 cores, but it used at most
+  5.2"). Change the script then: too many cores make you wait for a whole machine, too few slow down everybody on it.
 - Start independent tests as separate jobs; they spread over the machines, and the line keeps it fair. Give each its own output
   folder. Put pieces of less than about 20 seconds together in one job of a fixed size ("rules, 10 seeds").
 - Keep at most about 10 of your jobs in line and start the next when one ends: waiting commands use memory on this computer.

@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from . import PROTOCOL, __version__
-from .advice import advise
+from .advice import advise, tip
 from .model import EXIT_FULL, EXIT_USAGE, GRACE, KINDS, DibsError, clock
 from .schedule import (
     AGAIN_AFTER,
@@ -163,6 +163,15 @@ class Store:
                     state["sizes"][work(r)] = [*state["sizes"].pop(work(r), []), r["used"]["mem"]][-3:]
         return state["sizes"]
 
+    def busy(self, state: dict) -> dict[str, list[float]]:
+        """How many cores the same work used, the last five times, and under a key without a label the project's jobs of that kind."""
+        if "busy" not in state:
+            state["busy"] = {}
+            for r in self.history(14):
+                if r.get("used") and r["secs"] >= 20:
+                    add_busy(state["busy"], r, r["used"]["cores"])
+        return state["busy"]
+
     def is_alive(self, session: str) -> bool:
         try:
             with open(self.folder / "alive" / session) as f:
@@ -172,6 +181,11 @@ class Store:
         except BlockingIOError:
             return True
         return False
+
+
+def add_busy(busy: dict[str, list[float]], job: dict, cores: float) -> None:
+    for key in {work(job), f"{job['project']}\t{job['kind']}"} - {""}:
+        busy[key] = [*busy.pop(key, []), cores][-5:]
 
 
 def event(state: dict, job: dict, what: str, now: float, code: int | None = None) -> None:
@@ -225,6 +239,11 @@ def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int
                 sizes[work(job)] = [*sizes.pop(work(job), []), used["mem"]][-3:]
                 for key in list(sizes)[:-KEEP_TIMES]:
                     del sizes[key]
+        if used and now - job["started"] >= 20:
+            busy = store.busy(state)
+            add_busy(busy, job, round(used["cpu"] / used["secs"], 2))
+            for key in list(busy)[:-KEEP_TIMES]:
+                del busy[key]
     del state["jobs"][job["id"]]
     if job.get("session"):
         (store.folder / "alive" / job["session"]).unlink(missing_ok=True)
@@ -544,9 +563,11 @@ class Connection:
         name = job["machine"]
         sweeps = [s["id"] for s in state["sweeps"] if s["machine"] == name]
         state["sweeps"] = [s for s in state["sweeps"] if s["machine"] != name]
+        told, busy = job.get("told", job["cores"]), self.store.busy(state)
         self.send(
+            tip=tip(told, busy.get(work(job), []), busy.get(f"{job['project']}\t{job['kind']}", [])) if name and not job["alone"] else "",
             ev="place", machine=name, ssh=ssh_name(settings, state, name, job["from"]) if name else "",
-            cores=job.get("told", job["cores"]), sweeps=sweeps, devices=job["devices"], until=job.get("until"),
+            cores=told, sweeps=sweeps, devices=job["devices"], until=job.get("until"),
             gently=bool(name and settings.machines[name]["by_request"]),
             addresses=[settings.devices[d]["address"] for d in job["devices"]],
         )  # fmt: skip

@@ -17,6 +17,19 @@ UNEVEN = 3.0  # the longest time over the shortest, of one label on one machine
 SHORT = 3.0  # seconds; such jobs measure the copying, not the machine
 
 
+def tip(told: float, same: list[float], alike: list[float]) -> str:
+    """One line for the job that starts now, when its --cores is clearly wrong; else "". `same`: the cores that the same work
+    used lately. `alike`: those of the project's jobs of that kind, for work with a new label."""
+    used = same if len(same) >= ENOUGH else alike if len(alike) >= SAMPLES else []
+    if used and told >= 3 and max(used) * 1.4 < told:
+        whose = "it" if used is same else "this project's jobs of this kind"
+        return f"counts for {told:g} cores, but {whose} used at most {max(used):.1f} lately: --cores {math.ceil(max(used))} starts sooner"
+    if used is same and used and median(used) > max(1.5 * told, told + 1):
+        text = f"counts for {told:g} core{'s' * (told != 1)}, but it used {median(used):.1f} lately and slows others"
+        return f"{text}: ask for --cores {math.ceil(median(used))}"
+    return ""
+
+
 def by_work(rows: list[dict]) -> dict[tuple, dict[str, list[float]]]:
     """Seconds per piece of the same work, per machine; only work that ran on several machines."""
     times: dict[tuple, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import time
 
 from conftest import Farm
-from herdr_dibs.advice import advise
+from herdr_dibs.advice import advise, tip
 from herdr_dibs.home import note_probe
 from herdr_dibs.remote import parse_probe
 from herdr_dibs.settings import Settings
@@ -117,3 +118,24 @@ def test_copying_is_told_apart_from_working():
 def test_a_line_behind_the_line_is_noticed():
     rows = [row("a", "one", 200, prep=0, used={"cores": 0.01, "mem": 0}) for _ in range(3)]
     assert any("3 jobs of p held a place but did almost nothing" in t for t in advise(rows, 30)["suggestions"])
+
+
+def test_a_job_hears_when_its_cores_are_clearly_wrong():
+    assert "it used at most 5.2 lately: --cores 6" in tip(10, [4.6, 5.2, 2.7], [])
+    assert "this project's jobs of this kind used at most 5.2" in tip(10, [], [4.6, 5.2, 2.7, 4.3, 5.0])
+    assert "used 4.3 lately and slows others: ask for --cores 5" in tip(1, [4.3, 4.1, 4.4], [])
+    for told, same, alike in ((10, [8.0, 9.0, 9.5], []), (10, [2.0], [3.0]), (2, [0.4, 0.5, 0.4], []), (1, [1.4, 1.3, 1.2], []),
+                              (1, [], [4.0, 4.0, 4.0, 4.0, 4.0])):  # fmt: skip
+        assert tip(told, same, alike) == ""
+
+
+def test_the_tip_comes_when_the_job_starts(farm: Farm):
+    (farm.tmp / "state").mkdir(exist_ok=True)
+    row = {"at": time.time() - 60, "what": "ended", "code": 0, "secs": 100, "project": "game", "kind": "build", "machine": "big",
+           "devices": [], "from": "x", "used": {"cores": 2.5, "mem": 1.0}}  # fmt: skip
+    rows = [row | {"id": f"{n:012}", "label": f"models {n}"} for n in range(5)]
+    (farm.tmp / "state/history.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    start = ("run", "--kind", "build", "--project", "game", "--on", "big")
+    r = farm.dibs(*start, "--label", "models six", "--", "echo", "hi")
+    assert r.stdout == "hi\n" and "counts for 6 cores" in r.stderr and "--cores 3 starts sooner" in r.stderr
+    assert "counts for" not in farm.dibs(*start, "--cores", "3", "--", "true").stderr
