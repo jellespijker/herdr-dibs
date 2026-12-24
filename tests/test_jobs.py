@@ -110,17 +110,19 @@ def family(pid: int) -> list[int]:
     return found
 
 
-def test_a_place_is_free_at_once_when_the_whole_tree_is_killed(farm: Farm):
-    """Agents end a task so: first a request to every process in the tree, soon after that a kill."""
+@pytest.mark.parametrize("pause", [0, 0.1, 0.2, 0.3, 0.4, 0.6])
+def test_a_place_is_free_at_once_when_the_whole_tree_is_killed(farm: Farm, pause: float):
+    """Agents end a task so: first a request to every process in the tree, soon after that a kill, at whatever moment."""
     pid = farm.tmp / "pid"
     p = farm.start("run", "--on", "big", "--", "sh", "-c", f"setsid sleep 60 & echo $! > {pid}; wait")
     left = pid_in(pid)
     farm.until(lambda s: s["running"])
     tree = family(p.pid)
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        for target in tree:
+        for target in {*tree, *family(p.pid)}:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(target, sig)
+        time.sleep(pause)
     assert gone(left)
     state = farm.until(lambda s: not s["running"])
     assert state["failures"][0]["what"] == "killed"

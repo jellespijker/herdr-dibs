@@ -452,7 +452,6 @@ class Run:
                 left = not sweep(self.place["ssh"], self.job["id"])
             elif self.place["ssh"]:
                 tidy(self.place["ssh"], self.job["id"])
-        self.dismiss_guard()
         if self.home:
             self.home.send(op="done", code=code, what=what, left=left)
             self.home.close()
@@ -460,9 +459,11 @@ class Run:
             news = {"id": self.job["id"], "what": what or ("ended" if code == 0 else "failed"), "code": code, "left": left}
             try:
                 ask(op="finish", **news)
-            except (NoHome, DibsError):  # the script goes on; somebody else keeps trying
-                subprocess.Popen([*own_program(), "_finish", json.dumps(news)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, env=clean_env(), start_new_session=True)  # fmt: skip
+            except (NoHome, DibsError):  # the script goes on; somebody else keeps trying, and is no child of ours either
+                subprocess.run(["sh", "-c", '"$@" &', "dibs-finish", *own_program(), "_finish", json.dumps(news)],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               env=clean_env(), start_new_session=True)  # fmt: skip
+        self.dismiss_guard()  # only now: until the home knows it, we can still be killed
         return code
 
 
