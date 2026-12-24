@@ -60,7 +60,7 @@ def test_limits_per_kind_and_per_machine():
     assert t.grants == [("n", "small", [])] or t.grants == [("n", "big", [])]
     assert "has its 2 browser jobs" in t.why["b"] and "no graphics card" in t.why["b"]
     t = turn([running(job("r"), "small"), job("n", on=["small"], since=990)])
-    assert "small: in use" in t.why["n"]
+    assert "small: has its 1 job, the most it may have" in t.why["n"]
 
 
 def test_cores_of_others_count_and_what_is_kept_for_the_person_is_used_up_first():

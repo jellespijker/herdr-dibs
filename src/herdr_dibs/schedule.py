@@ -113,7 +113,7 @@ def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings
     if any(j["alone"] for j in there) or (req["alone"] and there):
         return "in use", 0.0
     if m["jobs"] and len(there) >= m["jobs"]:
-        return "in use", 0.0
+        return f"has its {m['jobs']} job{'s' * (m['jobs'] != 1)}, the most it may have", 0.0
     for kind in {job["base"], job["kind"]}:
         most = m["max"].get(kind)
         if most is not None and sum(kind in (j["base"], j["kind"]) for j in there) >= most:
