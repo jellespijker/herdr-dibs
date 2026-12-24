@@ -141,3 +141,17 @@ def test_on_this_computer_it_just_runs(farm: Farm):
     assert (r.returncode, r.stdout) == (5, "here\n")
     r = farm.dibs("there", "true")
     assert r.returncode == 64 and "inside a job" in r.stderr
+
+
+def test_a_system_that_ends_what_a_connection_started(small: Farm):
+    """SteamOS: only what the service manager started stays."""
+    tools = small.tmp / "tools"
+    tools.mkdir()
+    (tools / "busctl").write_text("#!/bin/sh\necho 'b true'\n")
+    skip = 'while [ "${1#-}" != "$1" ]; do shift; done; exec "$@"'
+    (tools / "systemd-run").write_text(f'#!/bin/sh\necho "$@" > {small.tmp}/asked\n{skip}\n')
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    small.env["PATH"] = f"{tools}:{small.env['PATH']}"
+    assert result(job(small, f"{THERE} 'echo stays; exit 6'"))[:2] == (6, "stays\n")
+    assert (small.tmp / "asked").read_text().startswith("--user --scope")

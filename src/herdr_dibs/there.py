@@ -43,7 +43,12 @@ at=$PWD; sh=sh; command -v bash > /dev/null && sh=bash
 echo $? > code.new; mv code.new code
 X
 command -v setsid > /dev/null && away=setsid || away=
+# Some systems, such as SteamOS, end everything that a connection started when it closes. There it runs beside the connection.
+case "$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager KillUserProcesses 2>/dev/null)" in
+  *true) away="systemd-run --user --scope --quiet $away" ;;
+esac
 nohup $away sh run < /dev/null > /dev/null 2>&1 &
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ ! -s pid ] || break; sleep 0.2; done  # it is on its own now
 exit 0
 """
 
