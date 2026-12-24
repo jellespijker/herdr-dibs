@@ -134,15 +134,15 @@ def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings
 
 
 def rank(job: dict) -> int:
-    """0: moved to the front by the person, 1: urgent, 2: any other."""
-    return 0 if job.get("front") else 1 if job.get("urgent") else 2
+    """0: moved to the front by the person, 1: urgent, 2: any other, 3: only when nobody else waits."""
+    return 0 if job.get("front") else 1 if job.get("urgent") else 3 if job.get("spare") else 2
 
 
 def in_order(waiting: list[dict], used: dict[str, float]) -> list[dict]:
-    """The line: moved to the front, then urgent, then the others."""
+    """The line: moved to the front, then urgent, then the others, and last what can wait for a quiet moment."""
     order = sorted((j for j in waiting if rank(j) == 0), key=lambda j: j["front"])
     last = dict(used)
-    for which in (1, 2):
+    for which in (1, 2, 3):
         order += by_turns([j for j in waiting if rank(j) == which], last)
     return order
 
@@ -185,20 +185,28 @@ def work(job: dict) -> str:
     return f"{job['project']}\t{job['kind']}\t{job['label']}" if job["label"] else ""
 
 
-def slips_by(job: dict, keeper: dict, there: list[dict], times: dict[str, list[float]], settings: Settings, now: float) -> bool:
-    """A job that is surely done before the running ones leave may use a machine that is kept free: it delays nobody."""
-    mine = times.get(work(job), [])
-    if len(mine) < KNOWN or not there:
-        return False
+def opens(keeper: dict, name: str, there: list[dict], times: dict[str, list[float]], settings: Settings,
+          measured: dict, now: float) -> float:  # fmt: skip
+    """Seconds until the keeper can start on the machine that is kept free for it, by what is known of the jobs there."""
 
     def left(j: dict) -> float:
         ran, usual = now - j["started"], times.get(work(j), [])
         # Longer than usual, or never seen: what has run for long mostly goes on for a while.
         return max(median(usual) - ran if len(usual) >= KNOWN else 0.0, ran / 4)
 
-    # A job for the whole machine waits for the last one there, any other perhaps only for the first.
-    last = (max if requirements(keeper, settings)["alone"] else min)(map(left, there))
-    return 1.25 * max(mine) <= last
+    stay, at, empty = sorted(there, key=left), 0.0, calm({**measured, "at": now})
+    while stay and fit(keeper, name, stay, empty, settings, now)[0]:
+        at = left(stay.pop(0))
+    return at
+
+
+def slips_by(job: dict, keeper: dict, name: str, there: list[dict], times: dict[str, list[float]], settings: Settings,
+             measured: dict, now: float) -> bool:  # fmt: skip
+    """A job that is surely done before the keeper can start may use the machine meanwhile: it delays nobody.
+
+    Only with a duration that is known. Guessing it from similar work was tried on a recorded evening, and made all wait longer."""
+    mine = times.get(work(job), [])
+    return bool(there) and len(mine) >= KNOWN and 1.25 * max(mine) <= opens(keeper, name, there, times, settings, measured, now)
 
 
 def leaves_room(job: dict, keeper: dict, there: list[dict], name: str, settings: Settings, measured: dict) -> bool:
@@ -220,6 +228,12 @@ def leaves_room(job: dict, keeper: dict, there: list[dict], name: str, settings:
     have = {"cores": total - max(m["keep"], measured["other"]), "mem": measured["mem_total"],
             "vram": (measured.get("card") or {"total": 0.0})["total"]}  # fmt: skip
     return all(wants[w] + mine[w] + sum(j[w] for j in there) - freed[w] <= have[w] for w in freed)
+
+
+def could_use(job: dict, name: str, settings: Settings, measured: dict, off: list[str], now: float) -> bool:
+    """Whether this job could run on this machine if nothing else did."""
+    return wants_machine(job, settings) and name in candidates(job, settings, off) \
+        and not fit(job, name, [], calm({**measured, "at": now}), settings, now)[0]
 
 
 def being_measured(measured: dict | None, now: float) -> bool:
@@ -247,7 +261,7 @@ def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict
 
     # A job that has waited long, or goes first, gets one machine that only our own jobs keep from it.
     for job in sorted(order, key=lambda j: (rank(j), j["since"])):
-        if (rank(job) == 2 and now - job["since"] < LARGE_AFTER) or not wants_machine(job, settings):
+        if rank(job) == 3 or (rank(job) == 2 and now - job["since"] < LARGE_AFTER) or not wants_machine(job, settings):
             continue
         req = requirements(job, settings)
         # Emptying a machine takes long. So a job that needs all of it keeps it also at the moment it is empty: otherwise
@@ -283,8 +297,12 @@ def schedule(settings: Settings, jobs: dict[str, dict], measured: dict[str, dict
                 if not reason and keeper["id"] != job["id"] and keeper["status"] == "waiting" \
                         and (rank(keeper), keeper["since"]) < (rank(job), job["since"]) \
                         and not leaves_room(job, keeper, there(name), name, settings, measured[name]) \
-                        and (now - keeper["since"] >= LATE_AFTER or not slips_by(job, keeper, there(name), times or {}, settings, now)):
+                        and (now - keeper["since"] >= LATE_AFTER
+                             or not slips_by(job, keeper, name, there(name), times or {}, settings, measured[name], now)):
                     reason = "kept free for a job that " + ("goes first" if rank(keeper) < 2 else "waited longer")
+                before = [jobs[i] for i in turn.line if rank(jobs[i]) < 3 and jobs[i]["status"] == "waiting"] if rank(job) == 3 else []
+                if not reason and any(could_use(j, name, settings, measured[name], off, now) for j in before):
+                    reason = "others wait for it"
                 if reason:
                     why[name] = reason
                 elif best is None or score < best[0]:

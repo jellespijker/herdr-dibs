@@ -317,3 +317,32 @@ def test_a_machine_that_answers_slowly_is_the_second_choice():
     s = settings("[machines.one]\ncores = 16\n[machines.two]\ncores = 8\n")
     assert turn([job("a")], s, {"one": seen(took=9), "two": seen(8)}).grants == [("a", "two", [])]
     assert turn([job("a")], s, {"one": seen(took=1.5), "two": seen(8)}).grants == [("a", "one", [])]
+
+
+def test_a_short_job_may_use_the_machine_until_the_other_can_really_start():
+    s = settings("[machines.one]\ncores = 8\n")
+    first = running(job("x", label="first"), "one", s)
+    second = running(job("y", label="second", asked={"cores": 5}), "one", s)
+    keeper = job("keeper", since=-600, asked={"cores": 6})
+    short = job("short", label="short", asked={"cores": 1})
+    known = {"p\tnode\tfirst": [70] * 3, "p\tnode\tsecond": [300] * 3, "p\tnode\tshort": [100] * 3}
+    room = {"one": seen(8)}
+    assert turn([first, second, keeper, short], s, room, times=known).grants == [("short", "one", [])]  # the first to leave is not enough
+    known["p\tnode\tsecond"] = [110] * 3
+    assert not turn([first, second, keeper, short], s, room, times=known).grants
+
+
+def test_work_for_a_quiet_moment_starts_only_when_nobody_waits_for_that_machine():
+    s = settings(ONE)
+    quiet = job("quiet", since=-90000, spare=True)
+    assert turn([quiet], s, {"one": seen()}).grants == [("quiet", "one", [])]
+    t = turn([quiet, job("a")], s, {"one": seen()})
+    assert t.grants[0] == ("a", "one", []) and t.line in ([], ["quiet"])
+    large = job("large", since=990, asked={"cores": 16})
+    t = turn([running(job("x"), "one", s), quiet, large], s, {"one": seen()})
+    assert not t.grants and "others wait" in t.why["quiet"] and not t.kept  # it keeps no machine, however long it waits
+    s = settings("[machines.one]\ncores = 16\n[machines.two]\ncores = 8\n")
+    t = turn([running(job("x"), "one", s), quiet, large], s, {"one": seen(), "two": seen(8)})
+    assert t.grants == [("quiet", "two", [])]  # the large one does not fit there
+    urgent = {"why": "x", "at": NOW}
+    assert turn([job("a"), quiet | {"urgent": urgent}], settings(ONE), {"one": seen()}).grants[0][0] == "quiet"

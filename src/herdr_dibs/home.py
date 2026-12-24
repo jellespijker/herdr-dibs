@@ -17,7 +17,7 @@ from pathlib import Path
 from . import PROTOCOL, __version__
 from .advice import advise
 from .model import EXIT_FULL, EXIT_USAGE, GRACE, KINDS, DibsError, clock
-from .schedule import AGAIN_AFTER, TRIES, Turn, candidates, impossible, requirements, running_part, schedule, wants_machine, work
+from .schedule import AGAIN_AFTER, TRIES, Turn, candidates, impossible, rank, requirements, running_part, schedule, wants_machine, work
 from .settings import Settings, state_dir
 
 KEEP_TIMES = 500  # kinds of work whose duration is remembered
@@ -235,7 +235,8 @@ def give_turns(store: Store, state: dict, settings: Settings, now: float) -> obj
     for n, (job_id, machine, devices) in enumerate(turn.grants):
         job = state["jobs"][job_id]
         job |= running_part(job, machine, devices, settings, state["machines"].get(machine), now)
-        state["used"][job["project"]] = now + n / 1000
+        if rank(job) < 3:  # work in a quiet moment costs the project no turn
+            state["used"][job["project"]] = now + n / 1000
         if job.get("checkout") and machine and requirements(job, settings, machine)["sticky"]:
             state["sticky"][job["checkout"]] = machine
         if job.get("hold"):
@@ -624,7 +625,7 @@ def snapshot(state: dict, settings: Settings, turn: object, now: float) -> dict:
         out = {k: j.get(k) for k in keys}
         return out | {
             "secs": now - (j["started"] or j["since"]), "lost": "lost" in j, "front": bool(j.get("front")),
-            "urgent": (j.get("urgent") or {}).get("why", ""), "agent": j.get("agent", ""),
+            "urgent": (j.get("urgent") or {}).get("why", ""), "spare": rank(j) == 3, "agent": j.get("agent", ""),
             "wait": j["deadline"] - j["since"] if j["status"] == "waiting" else None,
             "overdue": j["status"] == "running" and now - j["started"] > j["overdue"], "why": turn.why.get(j["id"], ""),
         }  # fmt: skip

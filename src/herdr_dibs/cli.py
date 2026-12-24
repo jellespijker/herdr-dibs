@@ -39,6 +39,7 @@ def parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="wait for a place, run a command, give the place back", usage="dibs run [options] -- command ...")
     run.add_argument("--kind", default="", help=f"a preset: {', '.join(KINDS)}, or one from {PROJECT_FILE}")
     add_needs(run)
+    run.add_argument("--when-quiet", action="store_true", help="lowest priority: start only when nobody else waits for that machine")
     run.add_argument("--urgent", default="", metavar="WHY", help="go before the ordinary jobs; first agree on it with the other agents")
     run.add_argument("--here-too", action="store_true", help="this computer will do as well, for a command that can run without ssh")
     run.add_argument("--cores", type=cores, help='a number, or "all"')
@@ -118,6 +119,8 @@ def make_job(args: argparse.Namespace, command: str) -> dict:
         base = kinds[base]["base"]
     asked = {k: getattr(args, k, None) for k in ("cores", "mem", "vram", "card", "alone", "wait", "overdue")}
     asked = amounts({k: v for k, v in asked.items() if v is not None}, "command line")
+    if getattr(args, "when_quiet", False):
+        asked.setdefault("wait", 43200.0)  # a quiet moment may be hours away
     if args.needs:
         asked["needs"] = amounts({"needs": args.needs}, "command line")["needs"]
     return {
@@ -125,6 +128,7 @@ def make_job(args: argparse.Namespace, command: str) -> dict:
         "base": base or "node", "file": chain, "asked": asked, "on": args.on, "checkout": client.folder_key(top),
         "urgent": " ".join(getattr(args, "urgent", "").split()), "agent": agent(),
         "using": getattr(args, "hold", ""), "here_too": getattr(args, "here_too", False),
+        "spare": getattr(args, "when_quiet", False),
     }  # fmt: skip
 
 

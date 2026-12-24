@@ -37,6 +37,7 @@ def job_text(j: dict) -> str:
     label = f" ({j['label']})" if j["label"] else ""
     kind = f" {j['kind']}" if j["kind"] else ""
     marks = "".join([" OVERDUE" * j["overdue"], " connection lost" * j["lost"], " moved to the front" * j["front"]])
+    marks += " only when nobody else waits" if j.get("spare") and j["status"] == "waiting" else ""
     marks += f" URGENT: {j['urgent']}" if j["urgent"] else ""
     took = f"waited {clock(j['secs'])} of at most {clock(j['wait'])}" if j["wait"] else clock(j["secs"])
     return f"{j['id'][:4]}  {j['project']}{label}{kind}, {took}, by {sender(j)}{marks}"

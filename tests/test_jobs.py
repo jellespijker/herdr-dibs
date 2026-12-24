@@ -480,3 +480,18 @@ def test_a_job_on_my_own_computer_ends_when_it_is_told_to(farm: Farm):
     pid = pid_in(farm.tmp / "pid")
     p.terminate()
     assert p.wait(15) == 143 and gone(pid)
+
+
+def test_work_for_a_quiet_moment_goes_last(farm: Farm):
+    go = farm.tmp / "go"
+    first = farm.start("run", "--on", "small", "--", "sh", "-c", f"while [ ! -e {go} ]; do sleep 0.1; done")
+    farm.until(lambda s: len(s["running"]) == 1)
+    log = farm.tmp / "log"
+    quiet = farm.start("run", "--on", "small", "--when-quiet", "--label", "quiet", "--", "sh", "-c", f"echo quiet >> {log}")
+    farm.until(lambda s: names(s, "waiting") == ["quiet"])
+    other = farm.start("run", "--on", "small", "--label", "other", "--", "sh", "-c", f"echo other >> {log}")
+    state = farm.until(lambda s: names(s, "waiting") == ["other", "quiet"])
+    assert [j["spare"] for j in state["waiting"]] == [False, True] and state["waiting"][1]["wait"] == 43200
+    assert "only when nobody else waits" in farm.dibs("status", "--no-look").stdout
+    go.touch()
+    assert [p.wait(20) for p in (first, quiet, other)] == [0, 0, 0] and log.read_text() == "other\nquiet\n"

@@ -176,9 +176,9 @@ On such a machine:
 
 - Your job may still start if the other one has its place beside it. So a small `node` job passes a `browser` job that waits for a
   browser place, but another `browser` job does not.
-- While it is emptied for a job that needs all of it (`time`, `--cores all`), only a job that is known to be done in time may
-  still start: that takes three earlier runs with the same label. Once empty it goes to that job, and to nobody else.
-
+- Your job may also start if it is known to be done before the other one can start. That takes three earlier runs with the same
+  label: a new label for every run ("shot 17", "try b") keeps your short jobs out of these gaps.
+- Once a machine is empty for a job that needs all of it (`time`, `--cores all`), it goes to that job, and to nobody else.
 - After 30 minutes in line a job of any size keeps its machine until it starts, and only jobs with room beside it still pass.
 
 So you start sooner with a small honest `--cores`, a steady label and no `--on`.
@@ -187,6 +187,13 @@ So you start sooner with a small honest `--cores`, a steady label and no `--on`.
 you start it again within 10 minutes. Stopping a waiting job yourself loses that time, so do not do it to start afresh. In a long
 line, ask for a long `--wait` instead of a loop of tries. And first ask whether you still need the job: when the code
 has changed since, or a newer job tests the same, stop the old one, so that the line gets shorter for all.
+
+## Work that can wait
+
+`dibs run --when-quiet ...` gives a job the lowest priority: it starts only when nobody else waits for that machine, and it keeps
+no machine free for itself. Use it for long rows that nobody waits for, such as pictures or large searches. It waits up to 12 hours
+(`--wait` changes that). Once started it is not stopped when others come, so cut the work into jobs of a few minutes. If it
+becomes needed after all: `dibs urgent`, after you have asked the others.
 
 ## Urgent jobs
 
