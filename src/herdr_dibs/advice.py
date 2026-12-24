@@ -165,4 +165,5 @@ def advise(rows: list[dict], days: float) -> dict:
         kinds[kind] = {"jobs": len(mine), "used": about["used"], "machines": machines}
     tips += without_card(ran)
     tips += slow_starts(ran)
-    return {"days": days, "jobs": len(ran), "kinds": kinds, "same": same_work(well), "suggestions": tips, "enough": ENOUGH}
+    since = min((r.get("at", 0) for r in ran), default=0)
+    return {"days": days, "since": since, "jobs": len(ran), "kinds": kinds, "same": same_work(well), "suggestions": tips, "enough": ENOUGH}

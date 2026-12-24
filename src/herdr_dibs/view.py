@@ -117,7 +117,8 @@ def text(state: dict) -> str:
 def advice(a: dict) -> str:
     if not a["jobs"]:
         return "Nothing measured yet. Every job that runs through dibs is measured by itself; look again later."
-    out = [f"From {jobs_text(a['jobs'])} in the last {a['days']:g} days."]
+    since = f"since {time.strftime('%d %b %H:%M', time.localtime(a['since']))}, " if a.get("since") else ""
+    out = [f"From {jobs_text(a['jobs'])}, {since}at most {a['days']:g} days back."]
     out += ["", "Suggestions:", *(f"  - {s}" for s in a["suggestions"])] if a["suggestions"] else ["", "No suggestions yet."]
     for kind, k in a["kinds"].items():
         used = k["used"]

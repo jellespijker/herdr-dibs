@@ -41,7 +41,7 @@ LISTEN = 25.0  # seconds without new places after jobs came back that the home h
 BEHIND = 4.0  # seconds that a job leaves the giving of turns to another one that is busy with it
 TURN_EVERY = 1.0  # seconds; time passes, so the line is judged again also when nothing changed
 BACK_WITHIN = 600.0  # who comes back so soon after "no place in time" goes on with the time it has waited
-KEEP_DAYS = 90  # of the history
+KEEP_HISTORY = 8_000_000  # bytes; past this the oldest quarter goes, so that it is not rewritten for every job
 WATCH_EVERY = 30.0  # seconds between two looks at what running jobs use
 EMPTY: dict = {"jobs": {}, "machines": {}, "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "waited": []}
 EMPTY |= {"seen": 0.0, "back": 0.0}  # the last look at the failures; the last return of forgotten jobs
@@ -137,9 +137,13 @@ class Store:
         """Only while the lock is held."""
         with open(self.past, "a") as f:
             f.write(json.dumps(row) + "\n")
-        if self.past.stat().st_size > 8_000_000:
+        size = self.past.stat().st_size
+        if size > KEEP_HISTORY:
             tmp = self.past.with_suffix(".new")
-            tmp.write_text("".join(json.dumps(r) + "\n" for r in self.history(KEEP_DAYS)[-20000:]))
+            with open(self.past, "rb") as old, open(tmp, "wb") as new:
+                old.seek(size - KEEP_HISTORY * 3 // 4)
+                old.readline()  # the rest of a line that began before this point
+                new.write(old.read())
             os.replace(tmp, self.past)
 
     def history(self, days: float) -> list[dict]:

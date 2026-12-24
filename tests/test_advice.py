@@ -4,8 +4,10 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
 
 from conftest import Farm
+from herdr_dibs import home
 from herdr_dibs.advice import advise, tip
 from herdr_dibs.home import note_probe
 from herdr_dibs.remote import parse_probe
@@ -162,3 +164,16 @@ def test_a_browser_that_draws_without_the_graphics_card_is_named():
     said = [t for t in advise([row, usual], 1)["suggestions"] if "graphics card" in t]
     assert len(said) == 1 and "1 browser job used 7 cores or more (walk on big)" in said[0] and "look" not in said[0]
     assert not [t for t in advise([usual, row | {"kind": "node"}], 1)["suggestions"] if "graphics card" in t]
+
+
+def test_the_history_is_cut_by_size_and_not_again_for_every_job(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(home, "KEEP_HISTORY", 8000)
+    store, cuts, before = home.Store(tmp_path), 0, 0
+    for n in range(400):
+        store.remember({"id": n, "at": time.time(), "label": "x" * 60})
+        size = store.past.stat().st_size
+        assert size <= 8000
+        cuts, before = cuts + (size < before), size
+    ids = [r["id"] for r in store.history(1)]
+    assert ids == list(range(ids[0], 400)) and len(ids) > 50  # the newest, whole and in order
+    assert 5 < cuts < 30
