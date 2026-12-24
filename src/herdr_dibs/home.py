@@ -292,7 +292,8 @@ def reap(store: Store, state: dict, now: float) -> None:
         elif store.is_alive(job["session"]):
             job.pop("lost", None)
         elif min(now - job.setdefault("lost", now), now - job.get("at_work", 0)) >= GRACE:
-            leave(store, state, job, "connection lost", now, left=job["status"] == "running")
+            ran = job["status"] == "running"
+            leave(store, state, job, "connection lost" if ran else "connection lost, never started", now, left=ran)
     state["sweeps"] = [s for s in state["sweeps"] if now - s["at"] < 86400]
 
 
@@ -732,7 +733,7 @@ def snapshot(state: dict, settings: Settings, turn: object, now: float) -> dict:
             "disk_total": seen.get("disk_total"), "card": seen.get("card"), "kept": turn.kept.get(name),
         })  # fmt: skip
     # A job that ran and said no (a failing test) is an ordinary answer; 255 is ssh losing its machine.
-    bad = [e for e in state["events"] if e["code"] not in (0, None) or e["what"] in ("connection lost", "killed")]
+    bad = [e for e in state["events"] if e["code"] not in (0, None) or e["what"].startswith(("connection lost", "killed"))]
     failures = [e | {"trouble": e["what"] != "failed" or e["code"] == 255} for e in bad]
     line = {i: n for n, i in enumerate(turn.line)}
     return {

@@ -562,3 +562,20 @@ def test_the_memory_of_earlier_runs_counts(farm: Farm):
     r = farm.dibs("run", "--kind", "node", "--project", "game", "--label", "pages", "--wait", "10s", "--", "true")
     assert r.returncode == 76 and "too little free memory for the 30 GB it used before" in r.stderr
     assert farm.dibs("run", "--kind", "node", "--project", "game", "--label", "other", "--", "true").returncode == 0
+
+
+def test_a_job_whose_program_vanished_from_the_line_is_said_never_to_have_started(farm: Farm):
+    long = farm.start("run", "--on", "small", "--", "sleep", "30")
+    farm.until(lambda s: s["running"])
+    p = farm.start("run", "--on", "small", "--label", "w", "--", "true")
+    farm.until(lambda s: s["waiting"])
+    p.kill()
+    farm.until(lambda s: s["waiting"] and s["waiting"][0]["lost"])
+    path = farm.tmp / "state" / "state.json"
+    state = json.loads(path.read_text())
+    next(j for j in state["jobs"].values() if j["label"] == "w")["lost"] -= 700
+    path.write_text(json.dumps(state))
+    state = farm.until(lambda s: not s["waiting"])
+    assert state["failures"][0]["what"] == "connection lost, never started"
+    long.terminate()
+    long.wait(15)
