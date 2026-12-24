@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from conftest import DIBS, ROOT, SETTINGS, Farm
+from herdr_dibs.client import ceiling, gently
 
 
 def names(state: dict, which: str) -> list[str]:
@@ -617,3 +618,23 @@ def test_a_folder_that_is_gone_is_said_plainly(farm: Farm):
     r = subprocess.run(["sh", "-c", 'rmdir "$PWD" && exec "$@"', "sh", *DIBS, "run", "--", "true"], cwd=gone, env=farm.env,
                        capture_output=True, text=True, timeout=25)  # fmt: skip
     assert r.returncode == 64 and "no longer exists" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_a_job_on_my_own_computer_cannot_take_all_of_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    if gently(["true"], 1)[1] == 0:
+        pytest.skip("no systemd that sets limits here")
+    big, most = gently([sys.executable, "-c", "x = b'1' * 400_000_000; print('had it')"], 0.1)
+    r = subprocess.run(big, capture_output=True, text=True, timeout=20)
+    assert most == 0.1 and r.returncode in (137, -signal.SIGKILL) and "had it" not in r.stdout
+
+    monkeypatch.setattr("herdr_dibs.client.MOST_TASKS", 30)
+    again = tmp_path / "again.py"  # starts itself again, for ever if it may; the 200 is only there in case the limit fails
+    again.write_text("import subprocess, sys\nn = int(sys.argv[1])\nprint('x', flush=True)\n"
+                     "sys.exit(n < 200 and subprocess.run([sys.executable, __file__, str(n + 1)]).returncode)\n")  # fmt: skip
+    r = subprocess.run(gently([sys.executable, str(again), "0"], 0.5)[0], capture_output=True, text=True, timeout=20)
+    assert r.returncode != 0 and 5 < r.stdout.count("x") <= 30
+
+
+def test_a_large_job_may_have_what_it_asked_for():
+    half = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 1024**3 / 2
+    assert ceiling(1) == round(half, 1) and ceiling(half * 2) == round(half * 2.5, 1)

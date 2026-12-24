@@ -63,6 +63,7 @@ set -uo pipefail
 # The test for DIBS_JOB is needed: without it the script starts itself for ever.
 [ -n "${DIBS_JOB:-}" ] || exec dibs run --kind node --here-too --label "rules" -- "$0" "$@"
 cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
+# A test that sends itself to another machine must look at DIBS_JOB too: here it runs in the same folder, and would start this script again.
 if [ -z "${DIBS_HOST:-}" ]; then node test/rules.mjs; exit; fi   # here, without a copy
 dibs copy || exit   # sends what changed; when the machine is not reached, dibs tries another one
 dibs there 'node test/rules.mjs'; code=$?   # runs in $DIBS_DIR on that machine, and goes on when the network fails
@@ -161,7 +162,7 @@ Reading a device's status or logs needs no place.
 | 74 | the work went well, but its output or files could not be written here | make room, often in `/tmp`; start it again if you need the output |
 | 75 | no machine could be reached, after two tries each | look at `dibs status`; tell the person |
 | 69 | the home cannot be reached and the job needs a device; nothing ran | tell the person |
-| 137, 143 | the job was killed: ended by the person, or out of memory | look at `dibs status` first; it is no test result |
+| 137, 143 | the job was killed: ended by the person, or out of memory (on the person's own computer one job gets half of it) | look at `dibs status` first; it is no test result |
 | any other | the command's own | |
 
 "The home does not answer" or "connection lost" on stderr: the network failed. `dibs` keeps your place in line and your running job, and

@@ -186,19 +186,32 @@ def status(look: bool) -> dict:
     return state
 
 
-def gently(command: list[str]) -> list[str]:
-    """The same command, but the programs of the person at this computer always go first.
+MOST_TASKS = 1500  # processes and threads of one job on the person's own computer; a browser has about 300
 
-    Where systemd puts each program in a group of its own, "nice" hardly counts between groups; an idle group does."""
+
+def ceiling(asked: float) -> float:
+    """The most memory in GB that one job may take on the person's own computer: half of it, or a quarter more than it asked for."""
+    total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 1024**3
+    return round(max(total / 2, asked * 1.25), 1)
+
+
+def gently(command: list[str], most: float) -> tuple[list[str], float]:
+    """The same command, but the programs of the person at this computer always go first. And the most memory it gets, 0 = no limit.
+
+    Where systemd puts each program in a group of its own, "nice" hardly counts between groups; an idle group does.
+    The limit is for a job that starts itself again without end: it must end alone, and not take the whole desktop along."""
     if not shutil.which(command[0]):
-        return command  # it fails in the usual way
-    group = ["systemd-run", "--user", "--scope", "--quiet", "--expand-environment=no", "--property=CPUWeight=idle", "--"]
-    try:
-        if subprocess.run([*group, "true"], capture_output=True, stdin=subprocess.DEVNULL, timeout=5).returncode == 0:
-            return [*group, *command]
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return ["nice", "-n", "19", *command]
+        return command, 0  # it fails in the usual way
+    group = ["systemd-run", "--user", "--scope", "--quiet", "--expand-environment=no", "--property=CPUWeight=idle"]
+    limit = [f"--property=MemoryMax={int(most * 1024)}M", "--property=MemorySwapMax=0", "--property=OOMPolicy=kill",
+             f"--property=TasksMax={MOST_TASKS}"]  # fmt: skip
+    for more, gets in ((limit, most), ([], 0)):  # an older systemd does not know all of these
+        try:
+            if subprocess.run([*group, *more, "--", "true"], capture_output=True, stdin=subprocess.DEVNULL, timeout=5).returncode == 0:
+                return [*group, *more, "--", *command], gets
+        except (OSError, subprocess.TimeoutExpired):
+            break
+    return ["nice", "-n", "19", *command], 0
 
 
 class Run:
@@ -216,6 +229,7 @@ class Run:
         self.asked_to_stop = 0
         self.spoke = False
         self.gave_75 = False
+        self.most = 0.0  # GB of memory this job may take; 0: no limit
         self.arrived = self.began = time.time()
         self.until = self.arrived + self.job.get("asked", {}).get("wait", 900.0)  # the home tells the real one
         self.over = self.entered = False
@@ -285,7 +299,9 @@ class Run:
 
     def start(self, env: dict[str, str]) -> None:
         try:
-            command = gently(self.command) if self.place.get("gently") and not self.place["ssh"] else self.command
+            command = self.command
+            if self.place.get("gently") and not self.place["ssh"]:
+                command, self.most = gently(command, ceiling(self.place.get("mem", 0)))
             self.child = subprocess.Popen(command, env={**os.environ, **env})
         except OSError as err:
             say(f"{self.command[0]}: {err.strerror}")
@@ -400,6 +416,8 @@ class Run:
                     continue
                 if self.asked_to_stop:
                     return self.done(128 + self.asked_to_stop, "killed")
+                if value == 137 and self.most:
+                    say(f"the job was killed. If nobody did that, it went over {self.most:.1f} GB of memory, the most for one job here")
                 return self.done(value, "")
             elif kind == "home":
                 code = self.heed(value)

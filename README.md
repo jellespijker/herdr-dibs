@@ -94,7 +94,7 @@ max = { browser = 5, build = 1, ai = 1 }
 
 [machines.laptop]
 ssh = "me@laptop"
-by_request = true                       # only for jobs that say --here-too, and at the lowest priority
+by_request = true                       # only for jobs that say --here-too, at the lowest priority, with a limit on memory
 never = ["ai", "time"]
 
 [devices.printer-one]
