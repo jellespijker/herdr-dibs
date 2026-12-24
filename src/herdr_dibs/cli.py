@@ -73,6 +73,7 @@ def parser() -> argparse.ArgumentParser:
     st = sub.add_parser("status", help="what runs, who waits, what went wrong")
     st.add_argument("--json", action="store_true")
     st.add_argument("--no-look", action="store_true", help="do not measure the machines")
+    sub.add_parser("tui", help="the same as a panel in this terminal, with keys and the mouse")
     for name, text in (("on", "take machines or devices into use again"), ("off", "give them no new jobs")):
         sub.add_parser(name, help=text).add_argument("names", nargs="+")
     for name, text in (("front", "move a waiting job to the front (for people, not for agents)"), ("end", "end a job")):
@@ -187,6 +188,12 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_tui(_args: argparse.Namespace) -> int:
+    from . import tui
+
+    return tui.run()
+
+
 def cmd_urgent(args: argparse.Namespace) -> int:
     why = " ".join(args.why.split())
     if why and args.off:
@@ -289,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
 
         return home.main()
     commands = {"run": cmd_run, "copy": cmd_copy, "there": cmd_there, "fetch": cmd_fetch, "hold": cmd_hold,
-                "status": cmd_status, "urgent": cmd_urgent, "advice": cmd_advice, "add": cmd_add, "doctor": cmd_doctor}
+                "status": cmd_status, "tui": cmd_tui, "urgent": cmd_urgent, "advice": cmd_advice, "add": cmd_add, "doctor": cmd_doctor}
     try:
         if args.op == "_finish":
             return client.finish(json.loads(args.news))
