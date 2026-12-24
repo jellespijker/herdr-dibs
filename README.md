@@ -21,7 +21,8 @@ dibs run --kind build --on here --label "app" -- sh -c 'make -j"$DIBS_CORES"'
 - **Survives a bad network.** `dibs there` runs a script on the other machine on its own. When the connection comes back, you
   get the rest of the output and the exit code.
 - **It measures.** Every job shows how long it took, and which cores and memory it used. `dibs advice` says where work runs
-  fastest and which jobs ask for too much or too little.
+  fastest and which jobs ask for too much or too little. A job that asks for far too many cores hears it while it waits, and
+  keeps the time it has waited when it is started again with fewer.
 - **Private by design.** A project commits *what a job needs*, never the name of a machine. `dibs` refuses a committed file with
   an address or a login. Your machines are in a settings file of your own. It never stores a password or key: ssh logs in.
 
@@ -77,6 +78,9 @@ All of it can be undone: `install-skill --uninstall`, `install-app-mod --uninsta
    dibs install-home            # puts the program on the home
    dibs install-on me@desk      # the command and the skill on another computer that starts jobs
    ```
+
+   Use a name with one meaning. With Tailscale, a short name can also exist at your router, and then ssh now and then ends up
+   at the other address and is refused: the full name (`workshop.your-net.ts.net`) prevents that.
 
 The home's `~/.config/herdr-dibs/settings.toml` holds everything about your machines:
 

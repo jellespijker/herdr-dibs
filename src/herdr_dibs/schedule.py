@@ -198,8 +198,8 @@ def counts(job: dict, settings: Settings, off: list[str]) -> dict[str, float | s
         return {}
     out = {}
     for name in candidates(job, settings, off):
-        req = requirements(job, settings, name)
-        if set(split_needs(req, settings)[1]) <= set(settings.machines[name]["labels"]):
+        req, m = requirements(job, settings, name), settings.machines[name]
+        if set(split_needs(req, settings)[1]) <= set(m["labels"]) and not refuses(m, job):
             out[name] = req["cores"]
     return out
 

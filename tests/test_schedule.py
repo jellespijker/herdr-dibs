@@ -401,6 +401,8 @@ def test_what_a_waiting_job_counts_for_on_each_machine():
     assert counts(job("a", "build"), s, ["big"]) == {"small": 4}
     assert counts(job("a", "build", asked={"cores": 5}, on=["big"]), s, []) == {"big": 5}
     assert counts(job("a", "build", asked={"needs": ["compiler"]}), s, []) == {"small": 4}
+    s.machines["big"]["never"] = ["build"]
+    assert counts(job("a", "build"), s, []) == {"small": 4}
 
 
 @pytest.mark.parametrize(("known", "text"), [
