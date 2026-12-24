@@ -10,7 +10,7 @@ from conftest import Farm
 from herdr_dibs import home
 from herdr_dibs.advice import advise, tip
 from herdr_dibs.home import note_probe
-from herdr_dibs.remote import parse_probe
+from herdr_dibs.remote import PROBE, parse_probe
 from herdr_dibs.settings import Settings
 
 
@@ -177,3 +177,24 @@ def test_the_history_is_cut_by_size_and_not_again_for_every_job(tmp_path: Path, 
     ids = [r["id"] for r in store.history(1)]
     assert ids == list(range(ids[0], 400)) and len(ids) > 50  # the newest, whole and in order
     assert 5 < cuts < 30
+
+
+def test_a_chip_inside_the_processor_borrows_memory(tmp_path: Path):
+    chip = tmp_path / "drm" / "card1" / "device"
+    chip.mkdir(parents=True)
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "nvidia-smi").write_text("#!/bin/sh\nexit 1\n")
+    (tmp_path / "bin" / "nvidia-smi").chmod(0o755)
+    for name, gb in {"vram_total": 2, "vram_used": 1.5, "gtt_total": 6, "gtt_used": 2}.items():
+        (chip / f"mem_info_{name}").write_text(f"{int(gb * 1024**3)}\n")
+    (chip / "gpu_busy_percent").write_text("0\n")
+    script = PROBE.replace("/sys/class/drm", str(tmp_path / "drm"))
+    env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
+    free = lambda: parse_probe(subprocess.run(["sh", "-s"], input=script, capture_output=True, text=True, env=env).stdout)["card"]  # noqa: E731
+    assert (free()["free"], free()["total"]) == (4.5, 8)
+    (chip / "mem_busy_percent").write_text("0\n")  # a card of its own
+    assert (free()["free"], free()["total"]) == (0.5, 2)
+    (chip / "mem_busy_percent").unlink()
+    (chip / "mem_info_gtt_total").unlink()
+    (chip / "mem_info_gtt_used").unlink()
+    assert (free()["free"], free()["total"]) == (0.5, 2)

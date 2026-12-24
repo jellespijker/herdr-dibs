@@ -33,8 +33,10 @@ else
     # A menu makes short bursts, so take the middle of seven. A game started by Steam means that somebody plays.
     busy=$(for _ in 1 2 3 4 5 6 7; do cat "$d/gpu_busy_percent"; sleep 0.1; done | sort -n | sed -n 4p)
     pgrep -f '[r]eaper SteamLaunch' >/dev/null 2>&1 && busy=100
-    echo "$busy $(cat "$d/mem_info_vram_total") $(cat "$d/mem_info_vram_used")" |
-      awk '{print "card", $1, ($2-$3)/1048576, $2/1048576}'
+    # A chip inside the processor (it has no mem_busy_percent) borrows memory of the computer when its own small part is full.
+    more="0 0"; [ -e "$d/mem_busy_percent" ] || more=$(cat "$d/mem_info_gtt_total" "$d/mem_info_gtt_used" 2>/dev/null | tr '\n' ' ')
+    echo "$busy $(cat "$d/mem_info_vram_total") $(cat "$d/mem_info_vram_used") $more" |
+      awk '{print "card", $1, ($2-$3+$4-$5)/1048576, ($2+$4)/1048576}'
     card=yes
     break
   done
