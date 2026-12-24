@@ -55,6 +55,7 @@ class Store:
         (folder / "alive").mkdir(parents=True, exist_ok=True, mode=0o700)
         folder.chmod(0o700)
         self.path = folder / "state.json"
+        self.seen: tuple[str, dict] = ("", {})
         self.turn: tuple[Turn, float] | None = None  # judged while the lock is held; written down when it is let go
 
     @contextlib.contextmanager
@@ -107,6 +108,12 @@ class Store:
             os.replace(self.path, self.path.with_suffix(".broken"))
             state = {}
         return {**json.loads(json.dumps(EMPTY)), **state}
+
+    def look(self, stamp: str) -> dict:
+        """The state, only to look at. Every job has a process here that looks each second, and most of the time nothing changed."""
+        if self.seen[0] != stamp:
+            self.seen = (stamp, self.read())  # when it changes in between, the next stamp differs and it is read again
+        return self.seen[1]
 
     # The history: one line for each job that ran, for `dibs advice`. Never the command, only the label.
 
@@ -498,7 +505,7 @@ class Connection:
                 continue
             turn = self.store.judged(fresh, now)
             if turn:  # another one has just given turns: only look whether anything concerns this job
-                state = self.store.read()
+                state = self.store.look(fresh)
                 if self.nothing_new(state, settings, job_id, session, told, now):
                     stamp, passed = fresh, now
                     job = state["jobs"][job_id]

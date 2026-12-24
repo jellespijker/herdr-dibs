@@ -7,8 +7,10 @@ import os
 import signal
 import subprocess
 import time
+from pathlib import Path
 
 from conftest import Farm
+from herdr_dibs.home import Store
 from test_jobs import alive, gone, names, pid_in
 
 AWAY = {"DIBS_HOME": "me@home"}  # over the made-up ssh, with the same folder as the home that `farm.status()` asks
@@ -204,3 +206,14 @@ def test_a_job_seen_at_work_keeps_its_place_without_us(farm: Farm):
     change(lost=time.time() - 3000, at_work=time.time() - 900)
     assert not farm.status()["running"]
     mend(farm)
+
+
+def test_the_state_is_only_read_again_when_it_changed(tmp_path: Path):
+    store = Store(tmp_path / "state")
+    with store.open() as state:
+        state["off"] = ["big"]
+    first = store.look(store.stamp())
+    assert first["off"] == ["big"] and store.look(store.stamp()) is first
+    with Store(tmp_path / "state").open() as state:
+        state["off"] = []
+    assert store.look(store.stamp())["off"] == []
