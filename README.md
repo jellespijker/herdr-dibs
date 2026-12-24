@@ -33,7 +33,7 @@ does not ask; it shows such work as load, and starts less beside it.
 
 Linux, Python 3.11 or later, and for more than one computer `ssh` with keys, `rsync` and `git`. No Python packages. The other
 machines need only a shell, `ssh` and `rsync`. It reads the load of graphics cards from NVIDIA, AMD and Intel.
-macOS is not tested yet.
+macOS does not work yet: `dibs` reads from `/proc` how busy a machine is and which processes belong to a job.
 
 ## Install
 
