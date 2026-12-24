@@ -103,7 +103,7 @@ address = "192.0.2.7"
 
 [kinds.browser]
 cores = 2                               # what a browser job is told it may use
-idle = 1                                # what it mostly leaves unused: not counted
+idle = 1                                # what new work mostly leaves unused: not counted
 
 [projects]
 sky-game = ["sky-game", "sky-game-*"]   # these folders take one turn together; * stands for anything
@@ -129,6 +129,9 @@ exit $code
 | `ai` | a ComfyUI or Ollama batch | the graphics card |
 | `time` | measuring speed | a whole quiet machine |
 | `play` | a play test on a handheld | the whole handheld, while nobody plays on it |
+
+That is what new work counts for. After its first run, a job with the same label counts for the cores and the memory that it really
+used, and never for more cores than it asks. So more jobs run at once, and a machine that is not used stays free for others.
 
 A project changes these or adds its own in a committed `.herdr-dibs.toml`. The [skill](skills/herdr-dibs/SKILL.md) explains
 everything a script can use: the variables, the exit codes, devices, quiet and urgent work.

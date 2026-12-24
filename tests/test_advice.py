@@ -123,13 +123,13 @@ def test_a_line_behind_the_line_is_noticed():
 
 
 def test_a_job_hears_when_its_cores_are_clearly_wrong():
-    assert "it used at most 5.2 lately: --cores 6" in tip(10, [4.6, 5.2, 2.7], [])
+    assert tip(10, [4.6, 5.2, 2.7], [1.0] * 5) == ""  # it counts for what it used: asking for less gains nothing
     assert "this project's jobs of this kind used at most 5.2" in tip(10, [], [4.6, 5.2, 2.7, 4.3, 5.0])
     assert "used 4.3 lately and slows others: ask for --cores 5" in tip(1, [4.3, 4.1, 4.4], [])
-    text = tip(12, [1.5, 2.3, 1.65], [], waits=True)
-    assert "it used at most 2.3 lately: stop it and start it again with --cores 3, it keeps the time waited" in text
+    text = tip(12, [], [1.5, 2.3, 1.65, 2.0, 1.9], waits=True)
+    assert "used at most 2.3 lately: stop it and start it again with --cores 3, it keeps the time waited" in text
     assert tip(1, [4.3, 4.1, 4.4], [], waits=True) == ""  # of no use while it waits: it would only wait longer
-    for told, same, alike in ((10, [8.0, 9.0, 9.5], []), (10, [2.0], [3.0]), (2, [0.4, 0.5, 0.4], []), (1, [1.4, 1.3, 1.2], []),
+    for told, same, alike in ((10, [], [8.0, 9.0, 9.5, 8.0, 9.0]), (10, [2.0], [3.0]), (2, [0.4, 0.5, 0.4], []), (1, [1.4, 1.3, 1.2], []),
                               (1, [], [4.0, 4.0, 4.0, 4.0, 4.0])):  # fmt: skip
         assert tip(told, same, alike) == ""
 
@@ -150,7 +150,7 @@ def test_the_tip_comes_while_the_job_waits(farm: Farm):
     (farm.tmp / "state").mkdir(exist_ok=True)
     row = {"at": time.time() - 60, "what": "ended", "code": 0, "secs": 100, "project": "game", "kind": "node", "machine": "big",
            "label": "proof", "devices": [], "from": "x", "used": {"cores": 2.3, "mem": 1.0}}  # fmt: skip
-    (farm.tmp / "state/history.jsonl").write_text("".join(json.dumps(row | {"id": f"{n:012}"}) + "\n" for n in range(3)))
+    (farm.tmp / "state/history.jsonl").write_text("".join(json.dumps(row | {"id": f"{n:012}", "label": f"p{n}"}) + "\n" for n in range(5)))
     farm.start("run", "--on", "big", "--cores", "8", "--label", "first", "--", "sleep", "20")
     farm.until(lambda s: s["running"])
     start = ("run", "--project", "game", "--kind", "node", "--on", "big", "--wait", "6s", "--label", "proof")

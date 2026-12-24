@@ -18,16 +18,15 @@ SHORT = 3.0  # seconds; such jobs measure the copying, not the machine
 
 def tip(told: float, same: list[float], alike: list[float], waits: bool = False) -> str:
     """One line for a job whose --cores is clearly wrong; else "". `same`: the cores that the same work used lately. `alike`:
-    those of the project's jobs of that kind, for work with a new label. A job that `waits` hears only that it asks too much."""
-    used = same if len(same) >= ENOUGH else alike if len(alike) >= SAMPLES else []
-    if used and told >= 3 and max(used) * 1.4 < told:
-        whose = "it" if used is same else "this project's jobs of this kind"
-        text = f"counts for {told:g} cores, but {whose} used at most {max(used):.1f} lately: "
-        cores = f"--cores {math.ceil(max(used))}"
+    those of the project's jobs of that kind, for work with a new label: only that counts for all it asks, so only that hears that
+    it asks too much. A job that `waits` hears nothing else."""
+    if not same and len(alike) >= SAMPLES and told >= 3 and max(alike) * 1.4 < told:
+        text = f"counts for {told:g} cores, but this project's jobs of this kind used at most {max(alike):.1f} lately: "
+        cores = f"--cores {math.ceil(max(alike))}"
         return f"{text}stop it and start it again with {cores}, it keeps the time waited" if waits else f"{text}{cores} starts sooner"
-    if not waits and used is same and used and median(used) > max(1.5 * told, told + 1):
-        text = f"counts for {told:g} core{'s' * (told != 1)}, but it used {median(used):.1f} lately and slows others"
-        return f"{text}: ask for --cores {math.ceil(median(used))}"
+    if not waits and len(same) >= ENOUGH and median(same) > max(1.5 * told, told + 1):
+        text = f"counts for {told:g} core{'s' * (told != 1)}, but it used {median(same):.1f} lately and slows others"
+        return f"{text}: ask for --cores {math.ceil(median(same))}"
     return ""
 
 

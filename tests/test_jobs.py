@@ -552,6 +552,47 @@ def test_a_job_hears_all_its_cores_when_fewer_are_counted(farm: Farm):
     assert p.communicate(timeout=20)[0] == "3\n"
 
 
+def test_a_changed_setting_counts_for_jobs_that_wait_already(farm: Farm):
+    one = "[machines.big]\nssh = 'me@big'\ncores = 16\njobs = 1\n"
+    farm.settings(one)
+    first = farm.start("run", "--", "sleep", "15")
+    farm.until(lambda s: s["running"])
+    second = farm.start("run", "--", "true")
+    farm.until(lambda s: s["waiting"] and "has its 1 job" in s["waiting"][0]["why"])
+    farm.settings("[machines.big\n")  # a mistake changes nothing
+    time.sleep(1.5)
+    assert first.poll() is None and second.poll() is None
+    farm.settings(one.replace("jobs = 1", "jobs = 2"))
+    assert second.wait(10) == 0 and first.poll() is None
+    assert first.wait(30) == 0
+
+
+def test_a_machine_taken_out_of_the_settings_does_not_end_the_job_that_runs_there(farm: Farm):
+    p = farm.start("run", "--on", "small", "--", "sh", "-c", "sleep 11; echo done")
+    farm.until(lambda s: s["running"])
+    farm.settings("[machines.big]\nssh = 'me@big'\ncores = 16\n")
+    out, err = p.communicate(timeout=40)
+    assert (p.returncode, out) == (0, "done\n") and "Traceback" not in err
+
+
+def test_the_cores_of_earlier_runs_count(farm: Farm):
+    farm.settings("[machines.big]\nssh = 'me@big'\ncores = 8\n")
+    farm.machine("big", 8)
+    (farm.tmp / "state").mkdir(exist_ok=True)
+    row = {"at": time.time() - 60, "what": "ended", "code": 0, "secs": 30, "id": "0" * 12, "project": "game", "label": "rules",
+           "kind": "node", "machine": "big", "devices": [], "from": "x", "used": {"cores": 1.44, "mem": 0.1}}  # fmt: skip
+    (farm.tmp / "state/history.jsonl").write_text(json.dumps(row) + "\n")
+    start = ("run", "--kind", "node", "--project", "game", "--cores", "6", "--mem", "0")
+    jobs = [farm.start(*start, "--label", "rules", "--", "sh", "-c", 'echo "$DIBS_CORES"; sleep 4') for _ in range(3)]
+    state = farm.until(lambda s: len(s["running"]) == 3)
+    assert round(state["machines"][0]["booked"], 1) == 4.5
+    new = farm.start(*start, "--label", "new", "--", "true")  # new work counts for all six
+    waiting = farm.until(lambda s: s["waiting"] and "in use" in s["waiting"][0]["why"])["waiting"][0]
+    assert waiting["counts"] == {"big": 6}
+    assert new.wait(30) == 0
+    assert [p.communicate(timeout=20)[0] for p in jobs] == ["6\n"] * 3
+
+
 def test_the_memory_of_earlier_runs_counts(farm: Farm):
     farm.settings("[machines.big]\nssh = 'me@big'\ncores = 16\n")
     farm.machine("big", 16, mem=64, free=20)

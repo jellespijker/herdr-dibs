@@ -28,10 +28,11 @@ from .schedule import (
     requirements,
     running_part,
     schedule,
+    uses,
     wants_machine,
     work,
 )
-from .settings import Settings, state_dir
+from .settings import Settings, config_dir, state_dir
 
 KEEP_TIMES = 500  # kinds of work whose duration is remembered
 PROBE_EVERY = 30.0
@@ -316,6 +317,9 @@ def give_turns(store: Store, state: dict, settings: Settings, now: float) -> obj
         store.turn = (turn, now)
         return turn
     present = {i: j for i, j in state["jobs"].items() if not (j["status"] == "waiting" and "lost" in j)}
+    for job in present.values():
+        if job["status"] == "waiting":  # the same work may have ended while this one stood in line
+            job["uses"] = uses(store.busy(state).get(work(job), []))
     turn = schedule(settings, present, state["machines"], state["used"], state["sticky"], state["off"], now, store.times(state))
     for n, (job_id, machine, devices) in enumerate(turn.grants):
         job = state["jobs"][job_id]
@@ -384,7 +388,7 @@ def ssh_name(settings: Settings, state: dict, name: str, client: str) -> str:
 
 def reachable(settings: Settings, state: dict, names: list[str], client: str) -> dict[str, str]:
     """Whom this client measures. Somebody's own computer measures itself; others often cannot log in there."""
-    hosts = {n: ssh_name(settings, state, n, client) for n in names}
+    hosts = {n: ssh_name(settings, state, n, client) for n in names if n in settings.machines}  # not: taken out while a job runs there
     for n in [n for n, ssh in hosts.items() if ssh and settings.machines[n]["by_request"]]:
         del hosts[n]
         state["machines"][n]["asked"] = 0
@@ -400,6 +404,7 @@ class Connection:
     def __init__(self, store: Store):
         self.store, self.buffer, self.closed = store, b"", False
         self.good: Settings | None = None
+        self.good_from: object = None
         self.heard = time.time()
 
     def send(self, **message: object) -> None:
@@ -421,7 +426,14 @@ class Connection:
     def settings(self) -> Settings:
         """The settings as they are now. A mistake made in them while jobs run must not end those jobs."""
         try:
-            self.good = Settings.load()
+            s = (config_dir() / "settings.toml").stat()
+            stamp = (s.st_mtime_ns, s.st_ino, s.st_size)
+        except OSError:
+            stamp = None
+        if self.good and stamp and stamp == self.good_from:
+            return self.good
+        try:
+            self.good, self.good_from = Settings.load(), stamp
         except DibsError:
             if not self.good:
                 raise
@@ -469,7 +481,7 @@ class Connection:
             wait, waited, place = requirements(job, settings)["wait"], message.get("waited", 0.0), message.get("place")
             job["deadline"] = now + max(wait - waited, 10.0)  # time to measure the machines at least once
             job["since"] = now - (waited or waited_before(state, job, now))
-            self.store.busy(state)  # filled once, while the state may be written
+            job["uses"] = uses(self.store.busy(state).get(work(job), []))
             job["grows"] = grows(job, self.store.sizes(state).get(work(job), []), settings, state["machines"], state["off"])
             if place and (not place["machine"] or place["machine"] in settings.machines):
                 seen = state["machines"].get(place["machine"])
@@ -526,9 +538,9 @@ class Connection:
         """Until the job is done: give turns, pass on what concerns this job, listen.
 
         `told`: when the place began that the client knows of. A second place, after 75, begins at another time."""
-        stamp, passed, behind, spoken, began, settings = -1, 0.0, 0.0, 0.0, time.time(), self.settings()
+        stamp, passed, behind, spoken, began = -1, 0.0, 0.0, 0.0, time.time()
         while True:
-            now = time.time()
+            now, settings = time.time(), self.settings()  # whoever gives the turns must know what the person changed since
             for message in self.receive(0 if stamp == -1 else 0.3):
                 if self.heed(message, job_id, session):
                     return

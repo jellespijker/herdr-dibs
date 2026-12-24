@@ -5,7 +5,7 @@ import tomllib
 import pytest
 
 from conftest import SETTINGS
-from herdr_dibs.schedule import counts, grows, impossible, running_part, schedule
+from herdr_dibs.schedule import counts, grows, impossible, running_part, schedule, uses
 from herdr_dibs.settings import Settings
 from herdr_dibs.view import cores_text
 
@@ -366,6 +366,35 @@ def test_cores_that_a_kind_leaves_unused_are_not_counted_but_the_job_hears_all_o
     assert [running_part(j, "one", [], s, seen(4), NOW)["cores"] for j in (three, one, job("n", asked={"cores": 2}))] == [2, 1, 2]
     whole = running_part(job("e", "time"), "one", [], s, seen(4), NOW)
     assert whole["cores"] == whole["told"] == 4
+
+
+def test_a_job_counts_for_the_cores_it_used_before_and_hears_what_it_asked():
+    assert (uses([]), uses([0.0]), uses([1.02, 3.0, 2.41])) == (0, 0.1, 3.0) and uses([1.02]) == 1.1
+    s = settings("[machines.one]\ncores = 8\n[kinds.browser]\ncores = 2\nidle = 1\n")
+    six = {"cores": 6}
+    assert len(turn([job(f"n{n}", asked=six) for n in range(4)], s, {"one": seen(8)}).grants) == 1  # new work: all it asks
+    assert len(turn([job(f"n{n}", asked=six, uses=2.0) for n in range(5)], s, {"one": seen(8)}).grants) == 4
+    part = running_part(job("n", asked=six, uses=2.0), "one", [], s, seen(8), NOW)
+    assert (part["cores"], part["told"]) == (2.0, 6)
+    assert running_part(job("n", asked=six, uses=7.5), "one", [], s, seen(8), NOW)["cores"] == 6  # never more than it asks
+    assert running_part(job("b", "browser", uses=1.6), "one", [], s, seen(8), NOW)["cores"] == 1
+    assert running_part(job("t", "time", uses=1.6), "one", [], s, seen(8), NOW)["cores"] == 8  # a whole machine stays whole
+    assert counts(job("n", asked=six, uses=2.0), s, []) == {"one": 2.0}
+
+
+def test_a_machine_smaller_than_a_job_asks_is_never_chosen_however_little_it_used():
+    s = settings("[machines.one]\ncores = 4\n")
+    big = job("n", asked={"cores": 6}, uses=1.0)
+    assert turn([big], s, {"one": seen(4)}).why["n"] == "one: too small" and "one has 4 cores to give" in impossible(big, s)
+
+
+def test_kept_cores_stay_free_by_the_count_and_a_job_that_uses_more_stops_new_ones():
+    s = settings("[machines.one]\ncores = 8\nkeep = 4\n")
+    jobs = [job(f"n{n}", asked={"cores": 4}, uses=2.0) for n in range(4)]
+    assert len(turn(jobs, s, {"one": seen(8)}).grants) == 2
+    there = running(jobs[0], "one", s)
+    assert turn([there, jobs[1]], s, {"one": seen(8, other=4.0)}).grants  # what it uses more is still within the kept cores
+    assert not turn([there, jobs[1]], s, {"one": seen(8, other=4.5)}).grants
 
 
 def test_a_job_counts_for_the_memory_it_used_before():

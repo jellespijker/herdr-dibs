@@ -121,10 +121,15 @@ dibs advice --json   # the same for a script
   is being emptied for a large one. "other" or a cut-off command as a label does not help.
 - Start a headless Chrome with `--use-angle=gl --enable-gpu`. Without them it can draw on the processor: 6 or 7 cores for a few
   pictures a second, so the test hangs and slows down everybody on that machine. And give each test a time limit of its own.
-- `dibs` says so if `--cores` is clearly wrong by the last runs ("counts for 10 cores, but it used at most 5.2"): while the job
-  waits, and again when it starts. Then stop the waiting job, change the script and start it again; it keeps the time waited: too many cores make you wait for a whole machine, too few slow down everybody on it.
+- An equal label also decides how many cores your job counts for: the most that the same work used in its last five runs of 20
+  seconds or longer, and never more than it asks. `DIBS_CORES` stays what you asked. New work counts for all it asks, so it waits longer.
+- So ask for what the job uses at its busiest: `--cores` is the limit, and a machine smaller than that is never chosen. `dibs` says
+  so if it is clearly wrong ("counts for 10 cores, but this project's jobs of this kind used at most 5.2"): while new work waits, and
+  when a job starts. Then stop the waiting job, change the script and start it again; it keeps the time waited.
 - Start independent tests as separate jobs; they spread over the machines, and the line keeps it fair. Give each its own output
   folder. Put pieces of less than about 20 seconds together in one job of a fixed size ("rules, 10 seeds").
+- Keep what a job brings back out of `/tmp`: on many computers `/tmp` is memory (`df /tmp` says `tmpfs`), and pictures and test
+  output of a few agents fill it. Fetch to a folder on disk, such as `~/.cache/agent-scratch/PROJECT/TASK`, and remove it afterwards.
 - Keep at most about 10 of your jobs in line and start the next when one ends: waiting commands use memory on this computer.
   Give a long row a longer `--wait`.
 - **No line of your own behind this one.** Take old locks, slot files and "at most N runs" loops out of a script that runs under

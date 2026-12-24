@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 
 from .model import DEFAULTS, KINDS, median
@@ -32,8 +33,9 @@ class Turn:
 def requirements(job: dict, settings: Settings, machine: str = "") -> dict:
     """What the job needs, on this machine if one is given. The most specific word wins.
 
-    `cores` is what it counts for; `told` is what the job hears that it may use. `grows` is the memory that the same work
-    was seen to use: what was measured goes before what was asked."""
+    `cores` is what it counts for; `told` is what the job hears that it may use; `size` is what a machine must have to take it.
+    `uses` and `grows` are the cores and the memory that the same work was seen to use: what was measured goes before what was
+    asked. More cores than asked never count, so that a job's own words stay the limit."""
     base, kind = job["base"], job["kind"]
     req = {**DEFAULTS, **KINDS.get(base, {}), **settings.kinds.get(base, {}), **job.get("file", {})}
     if kind != base:
@@ -45,8 +47,18 @@ def requirements(job: dict, settings: Settings, machine: str = "") -> dict:
     req["told"] = req["cores"]
     if req["cores"] != "all" and req["idle"]:
         req["cores"] = max(min(1, req["cores"]), req["cores"] - req["idle"])
+    req["size"] = req["cores"]
+    if req["cores"] != "all" and not req["alone"] and job.get("uses"):
+        req["cores"] = min(req["cores"], job["uses"])
     req["mem"] = max(req["mem"], job.get("grows", 0.0))
     return req
+
+
+def uses(seen: list[float]) -> float:
+    """The cores to count for a job by its last runs, or 0 when it is new: the most that one of them used.
+
+    The most and not the middle one: on a recorded day the middle one made machines too full twice as often, for the same waits."""
+    return max(0.1, math.ceil(max(seen) * 10) / 10) if seen else 0.0
 
 
 def grows(job: dict, sizes: list[float], settings: Settings, measured: dict[str, dict], off: list[str]) -> float:
@@ -120,7 +132,7 @@ def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings
     total = m["cores"] or measured["cores"]
     room = total - m["keep"]
     cores = room if req["cores"] == "all" else req["cores"]
-    if cores > room:
+    if req["size"] != "all" and req["size"] > room:
         return "too small", 0.0
     if req["card"] and not measured.get("card"):
         return "no graphics card", 0.0
@@ -396,7 +408,7 @@ def impossible(job: dict, settings: Settings) -> str:
             why.append(f"{name} lacks {', '.join(x for x in labels if x not in m['labels'])}")
         elif refuses(m, job):
             why.append(f"{name} takes no {job['kind']} jobs")
-        elif m["cores"] and r["cores"] != "all" and r["cores"] > m["cores"] - m["keep"]:
+        elif m["cores"] and r["size"] != "all" and r["size"] > m["cores"] - m["keep"]:
             why.append(f"{name} has {m['cores'] - m['keep']} cores to give")
         else:
             return ""
