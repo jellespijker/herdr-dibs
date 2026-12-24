@@ -112,7 +112,7 @@ def git(cwd: Path, *args: str) -> str:
 
 
 def project_of(cwd: Path, command: str = "") -> tuple[str, Path | None]:
-    """The project's name (its git repository; worktrees count together) and the checkout's folder."""
+    """The project's name (its git repository; worktrees and clones on this computer count together) and the checkout's folder."""
     places = [cwd]
     if "/" in command:
         places.append((cwd / command).resolve().parent)
@@ -120,6 +120,12 @@ def project_of(cwd: Path, command: str = "") -> tuple[str, Path | None]:
         out = git(place, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir").splitlines()
         if len(out) == 2:
             common = Path(out[1])
+            for _ in range(5):  # a clone of a clone; no more, so that two that name each other cannot keep it busy
+                source = git(common, "config", "--get", "remote.origin.url").strip().removeprefix("file://")
+                above = git(Path(source), "rev-parse", "--path-format=absolute", "--git-common-dir").strip() if source[:1] == "/" else ""
+                if not above:
+                    break
+                common = Path(above)
             name = common.parent.name if common.name == ".git" else common.name.removesuffix(".git")
             return name.lstrip(".") or "home", Path(out[0])
     return places[-1].name or "home", None

@@ -57,3 +57,18 @@ def test_wrong_settings_are_named():
     with pytest.raises(DibsError, match=r"machines\.big: unknown key 'colour'"):
         Settings({"machines": {"big": {"colour": "red"}}})
     assert list(Settings({}).machines)  # without settings, this computer is the only machine
+
+
+def test_a_clone_on_this_computer_is_the_same_project(tmp_path: Path):
+    git = lambda *a: subprocess.run(["git", *map(str, a)], check=True, capture_output=True)  # noqa: E731
+    git("init", "-q", tmp_path / "thing")
+    git("clone", "-q", tmp_path / "thing", tmp_path / "thing-release")
+    git("clone", "-q", tmp_path / "thing-release", tmp_path / "again")
+    assert project_of(tmp_path / "thing-release") == ("thing", tmp_path / "thing-release")
+    assert project_of(tmp_path / "again")[0] == "thing"
+    git("-C", tmp_path / "again", "remote", "set-url", "origin", "https://example.org/other.git")
+    assert project_of(tmp_path / "again")[0] == "again"  # from elsewhere: the folder's name, as before
+    git("-C", tmp_path / "thing", "remote", "add", "origin", tmp_path / "gone")
+    assert project_of(tmp_path / "thing")[0] == "thing"
+    git("-C", tmp_path / "thing", "remote", "set-url", "origin", tmp_path / "thing")
+    assert project_of(tmp_path / "thing")[0] == "thing"  # its own origin
