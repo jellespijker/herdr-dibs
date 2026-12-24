@@ -451,6 +451,7 @@ class Connection:
             wait, waited, place = requirements(job, settings)["wait"], message.get("waited", 0.0), message.get("place")
             job["deadline"] = now + max(wait - waited, 10.0)  # time to measure the machines at least once
             job["since"] = now - (waited or waited_before(state, job, now))
+            self.store.busy(state)  # filled once, while the state may be written
             job["grows"] = grows(job, self.store.sizes(state).get(work(job), []), settings, state["machines"], state["off"])
             if place and (not place["machine"] or place["machine"] in settings.machines):
                 seen = state["machines"].get(place["machine"])
@@ -588,14 +589,18 @@ class Connection:
         name = job["machine"]
         sweeps = [s["id"] for s in state["sweeps"] if s["machine"] == name]
         state["sweeps"] = [s for s in state["sweeps"] if s["machine"] != name]
-        told, busy = job.get("told", job["cores"]), self.store.busy(state)
+        told = job.get("told", job["cores"])
         self.send(
-            tip=tip(told, busy.get(work(job), []), busy.get(f"{job['project']}\t{job['kind']}", [])) if name and not job["alone"] else "",
+            tip=self.tip(state, job, told) if name and not job["alone"] else "",
             ev="place", machine=name, ssh=ssh_name(settings, state, name, job["from"]) if name else "",
             cores=told, sweeps=sweeps, devices=job["devices"], until=job.get("until"),
             gently=bool(name and settings.machines[name]["by_request"]),
             addresses=[settings.devices[d]["address"] for d in job["devices"]],
         )  # fmt: skip
+
+    def tip(self, state: dict, job: dict, told: float, waits: bool = False) -> str:
+        busy = state.get("busy") or {}
+        return tip(told, busy.get(work(job), []), busy.get(f"{job['project']}\t{job['kind']}", []), waits)
 
     def waiting_text(self, state: dict, turn: object, job: dict, now: float) -> str:
         at = turn.line.index(job["id"]) + 1 if job["id"] in turn.line else 1
@@ -609,7 +614,10 @@ class Connection:
         text += f"; {turn.why.get(job['id'], 'others are first')}"
         if holders:
             text += ". Now: " + "; ".join(f"{n}: {', '.join(who)}" for n, who in sorted(holders.items()))
-        return text
+        settings = self.settings()
+        least = [req["told"] for n in candidates(job, settings, state["off"]) if not (req := requirements(job, settings, n))["alone"]]
+        advice = self.tip(state, job, min(least), waits=True) if least and "all" not in least and same_job(job) else ""
+        return f"{text}. {advice}" if advice else text
 
     def heed(self, message: dict, job_id: str, session: str) -> bool:
         """Handles what the client says; True when the job has left."""
