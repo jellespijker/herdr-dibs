@@ -13,12 +13,9 @@ from pathlib import Path
 
 from . import __version__, client, install, keys, view
 from .agent import agent
-from .model import EXIT_NO_HOME, KINDS, NAME, DibsError, amounts, seconds
+from .model import EXIT_NO_HOME, KINDS, NAME, NO_NAMES, DibsError, amounts, seconds
 from .remote import probe
 from .settings import PROJECT_FILE, config_dir, home_name, known_devices, project_file, project_of, read_toml, remember_devices
-
-# Folders that say nothing about the project. Jobs of several projects would share one turn, or one project would get two.
-NO_NAMES = {"bin", "build", "check", "checks", "scratch", "scratchpad", "script", "scripts", "src", "temp", "test", "tests", "tmp", "tools"}
 
 
 def cores(value: str) -> object:
@@ -112,9 +109,6 @@ def make_job(args: argparse.Namespace, command: str) -> dict:
     cwd = Path.cwd()
     project, top = project_of(cwd, command)
     own = project_file(top)
-    if top is None and not args.project and project.lower() in NO_NAMES:
-        client.say(f"this job counts as a project called {project!r}, because its folder is not in git. Projects take turns, so "
-                   "say whose turn it is: --project NAME")  # fmt: skip
     kind = getattr(args, "kind", "")
     chain, base = {}, kind
     kinds = own.get("kinds", {})
@@ -139,6 +133,7 @@ def make_job(args: argparse.Namespace, command: str) -> dict:
         "urgent": " ".join(getattr(args, "urgent", "").split()), "agent": agent(),
         "using": getattr(args, "hold", ""), "here_too": getattr(args, "here_too", False),
         "spare": getattr(args, "when_quiet", False),
+        "unnamed": top is None and not args.project and project.lower() in NO_NAMES,
     }  # fmt: skip
 
 

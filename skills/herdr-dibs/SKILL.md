@@ -173,8 +173,8 @@ computer: `[ "$DIBS_JOB" != offline ] || exit 75`.
 
 `dibs status` shows everything: for each waiting job for how many cores it counts, how long it has waited, how long it waits
 at most, and which agent sent it.
-The label is visible to all, so no secrets in it. In a temporary copy of a project, add
-`--project NAME`, or it counts as another project.
+The label is visible to all, so no secrets in it. In a temporary copy of a project outside git,
+add `--project NAME`, or it may count as another project. `dibs` says so when the name of the folder says nothing.
 
 A machine that stands still waiting for its disk or its memory gets no new jobs until it is over, and one that answers slowly is
 chosen last. `dibs status` shows that, and the network traffic of each machine.

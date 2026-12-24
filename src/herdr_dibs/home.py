@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import PROTOCOL, TROUBLE, __version__
 from .advice import advise, tip
-from .model import EXIT_FULL, EXIT_USAGE, GRACE, KINDS, DibsError, clock
+from .model import EXIT_FULL, EXIT_USAGE, GRACE, KINDS, NO_NAMES, DibsError, clock
 from .schedule import (
     AGAIN_AFTER,
     TRIES,
@@ -224,6 +224,15 @@ def same_job(job: dict) -> str:
     return f"{work(job)}\t{job.get('checkout', '')}" if work(job) else ""
 
 
+def project_of_agent(rows: list[dict], job: dict) -> str:
+    """For a job from a folder whose name says nothing: the project its agent works for, if that is only one."""
+    if not job.get("agent"):
+        return ""
+    names = {r["project"] for r in rows if r.get("agent") == job["agent"] and r["from"] == job["from"]}
+    names = {n for n in names if n.lower() not in NO_NAMES}
+    return names.pop() if len(names) == 1 else ""
+
+
 def waited_before(state: dict, job: dict, now: float) -> float:
     """Many scripts try again after "no place in time", and agents start a waiting job again to change what it asks for.
     Without this they would start at the end of the line each time. Counts once, and not the time between. Time that was
@@ -427,7 +436,11 @@ class Connection:
         now = time.time()
         names, here_too = job.pop("on"), job.pop("here_too", False)
         client = job["from"]
+        unnamed = job.pop("unnamed", False)
+        rows = self.store.history(1) if unnamed and job.get("agent") else []  # before the lock: it takes a moment
         with self.store.open() as state:
+            if unnamed:
+                job["project"] = project_of_agent([*rows, *state["jobs"].values()], job) or job["project"]
             mine = [n for n in settings.machines if ssh_name(settings, state, n, client) == ""]
             if "here" in names:
                 if not mine:
@@ -470,7 +483,7 @@ class Connection:
             alive = self.store.take_alive(job["session"])
             state["jobs"][job["id"]] = job
         words = {*settings.devices, *(x for d in settings.devices.values() for x in d["labels"])}
-        self.send(ev="line", devices=sorted(words), wait=job["deadline"] - now)
+        self.send(ev="line", devices=sorted(words), wait=job["deadline"] - now, **({"project": job["project"]} if unnamed else {}))
         self.stay(job["id"], job["session"], alive, told)
 
     def unknown_kind(self, job: dict, settings: Settings) -> bool:

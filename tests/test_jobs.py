@@ -591,3 +591,17 @@ def test_a_folder_name_that_says_nothing_is_no_project(farm: Farm):
     assert r.stdout == "ran\n" and "counts as a project called 'test'" in r.stderr and "--project NAME" in r.stderr
     r = farm.dibs("run", *few, "--project", "thing", "--", str(script))
     assert r.stdout == "ran\n" and "counts as" not in r.stderr
+
+
+def test_a_copy_outside_git_counts_for_the_project_of_its_agent(farm: Farm):
+    (farm.tmp / "copy" / "test").mkdir(parents=True)
+    script = farm.tmp / "copy" / "test" / "remote.sh"
+    script.write_text("#!/bin/sh\necho ran\n")
+    script.chmod(0o755)
+    few, one = ("--mem", "0", "--cores", "0.1"), {"DIBS_AGENT": "one"}
+    copy = lambda agent: farm.dibs("run", *few, "--", str(script), env={"DIBS_AGENT": agent}).stderr  # noqa: E731
+    assert "project called 'test'" in copy("one")  # nothing is known about this agent yet
+    farm.dibs("run", *few, "--project", "thing", "--", "true", env=one)
+    assert "counts for thing" in copy("one") and "project called 'test'" in copy("two")
+    farm.dibs("run", *few, "--project", "other", "--", "true", env=one)
+    assert "project called 'test'" in copy("one")  # two projects: it could be either

@@ -434,6 +434,9 @@ class Run:
             if event.get("devices") is not None:
                 remember_devices(event["devices"])
             self.until = time.time() + event.get("wait", self.until - time.time())
+            if self.job.pop("unnamed", False):
+                say(whose_turn(self.job["project"], event.get("project", self.job["project"])))
+                self.job["project"] = event.get("project", self.job["project"])  # for when it must be sent again
         elif ev == "probe":
             self.measure(event["machines"])
         elif ev == "waiting":
@@ -522,6 +525,13 @@ def inside(command: list[str], needs_device: bool) -> int:
 
 def folder_key(top: Path | None) -> str:
     return f"{socket.gethostname()}:{top}" if top else ""
+
+
+def whose_turn(folder: str, project: str) -> str:
+    if project != folder:
+        return f"this job counts for {project}, like your other jobs, because its folder is not in git. Another project: --project NAME"
+    return (f"this job counts as a project called {folder!r}, because its folder is not in git. Projects take turns, so "
+            "say whose turn it is: --project NAME")  # fmt: skip
 
 
 class Hold:

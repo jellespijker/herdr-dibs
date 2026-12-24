@@ -31,6 +31,9 @@ KINDS: dict[str, dict] = {
 }
 AMOUNTS = tuple(DEFAULTS)
 
+# Folders that say nothing about the project. Jobs of several projects would share one turn, or one project would get two.
+NO_NAMES = {"bin", "build", "check", "checks", "scratch", "scratchpad", "script", "scripts", "src", "temp", "test", "tests", "tmp", "tools"}
+
 
 class DibsError(Exception):
     """A mistake the person can fix; shown without a traceback."""
