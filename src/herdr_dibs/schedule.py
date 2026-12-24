@@ -18,6 +18,8 @@ SLOW_COSTS = 0.5
 KNOWN = 3  # so many times the same work must have run before its duration counts
 TRIES = 2  # how often a job tries a machine that its script cannot reach
 AGAIN_AFTER = float(os.environ.get("DIBS_AGAIN_AFTER", 45))  # seconds between those; tests shorten it
+ALIKE, ALIKE_LEAST = 20, 5  # new work is judged by so many other labels of its project and kind, and not by fewer
+NEW_COUNTS = 1.5  # times what those used
 STICKY_FOR = 60.0  # how long a build waits for the machine with its earlier build
 
 
@@ -54,11 +56,18 @@ def requirements(job: dict, settings: Settings, machine: str = "") -> dict:
     return req
 
 
-def uses(seen: list[float]) -> float:
-    """The cores to count for a job by its last runs, or 0 when it is new: the most that one of them used.
+def uses(job: dict, busy: dict[str, list[float]]) -> float:
+    """The cores to count for a job, by what is known of earlier work, or 0 when that is too little: the most that one of its
+    last runs used. New work counts for half as much again as the most of the last other work of its project and kind.
 
-    The most and not the middle one: on a recorded day the middle one made machines too full twice as often, for the same waits."""
-    return max(0.1, math.ceil(max(seen) * 10) / 10) if seen else 0.0
+    The most and not the middle one, and the half on top: without them machines were too full twice as often on a recorded day."""
+    seen, more = busy.get(work(job)), 1.0
+    if not seen:
+        start = f"{job['project']}\t{job['kind']}\t"
+        seen, more = [runs[-1] for key, runs in busy.items() if key.startswith(start) and runs][-ALIKE:], NEW_COUNTS
+        if len(seen) < ALIKE_LEAST:
+            return 0.0
+    return max(0.1, math.ceil(round(max(seen) * more * 10, 3)) / 10)
 
 
 def grows(job: dict, sizes: list[float], settings: Settings, measured: dict[str, dict], off: list[str]) -> float:

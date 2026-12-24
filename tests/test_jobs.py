@@ -664,9 +664,13 @@ def test_a_folder_that_is_gone_is_said_plainly(farm: Farm):
 def test_a_job_on_my_own_computer_cannot_take_all_of_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     if gently(["true"], 1)[1] == 0:
         pytest.skip("no systemd that sets limits here")
-    big, most = gently([sys.executable, "-c", "x = b'1' * 400_000_000; print('had it')"], 0.1)
-    r = subprocess.run(big, capture_output=True, text=True, timeout=20)
-    assert most == 0.1 and r.returncode in (137, -signal.SIGKILL) and "had it" not in r.stdout
+    look, most = gently(["sh", "-c", "cd /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup) && cat memory.max memory.swap.max"], 0.1)
+    r = subprocess.run(look, capture_output=True, text=True, timeout=20)
+    assert most == 0.1 and r.stdout.split() == [str(102 * 1024 * 1024), "0"]
+    if os.environ.get("DIBS_TEST_KILL"):  # only when asked for: a desktop tells its person about every such end
+        r = subprocess.run(gently([sys.executable, "-c", "x = b'1' * 400_000_000; print('had it')"], 0.1)[0],
+                           capture_output=True, text=True, timeout=20)  # fmt: skip
+        assert r.returncode in (137, -signal.SIGKILL) and "had it" not in r.stdout
 
     monkeypatch.setattr("herdr_dibs.client.MOST_TASKS", 30)
     again = tmp_path / "again.py"  # starts itself again, for ever if it may; the 200 is only there in case the limit fails

@@ -369,7 +369,6 @@ def test_cores_that_a_kind_leaves_unused_are_not_counted_but_the_job_hears_all_o
 
 
 def test_a_job_counts_for_the_cores_it_used_before_and_hears_what_it_asked():
-    assert (uses([]), uses([0.0]), uses([1.02, 3.0, 2.41])) == (0, 0.1, 3.0) and uses([1.02]) == 1.1
     s = settings("[machines.one]\ncores = 8\n[kinds.browser]\ncores = 2\nidle = 1\n")
     six = {"cores": 6}
     assert len(turn([job(f"n{n}", asked=six) for n in range(4)], s, {"one": seen(8)}).grants) == 1  # new work: all it asks
@@ -380,6 +379,18 @@ def test_a_job_counts_for_the_cores_it_used_before_and_hears_what_it_asked():
     assert running_part(job("b", "browser", uses=1.6), "one", [], s, seen(8), NOW)["cores"] == 1
     assert running_part(job("t", "time", uses=1.6), "one", [], s, seen(8), NOW)["cores"] == 8  # a whole machine stays whole
     assert counts(job("n", asked=six, uses=2.0), s, []) == {"one": 2.0}
+
+
+def test_what_is_known_of_earlier_work():
+    mine = job("n", label="rules")
+    assert uses(mine, {}) == 0
+    assert [uses(mine, {"p\tnode\trules": runs}) for runs in ([0.0], [1.02], [1.02, 3.0, 2.41])] == [0.1, 1.1, 3.0]
+    other = {f"p\tnode\tw{n}": [9.0, 2.0] for n in range(4)} | {"p\tnode": [8.0], "q\tnode\tx": [8.0], "p\tnodes\tx": [8.0]}
+    assert uses(mine, other) == 0  # four are too few, and the others are not of its project and kind
+    other["p\tnode\tw4"] = [2.2]
+    assert uses(mine, other) == uses(job("n"), other) == 3.3  # half as much again as the last run of each
+    assert uses(mine, other | {"p\tnode\trules": [1.0]}) == 1.0  # its own past goes first
+    assert uses(mine, {"p\tnode\told": [8.0]} | {f"p\tnode\tw{n}": [2.0] for n in range(20)}) == 3.0  # only the latest twenty
 
 
 def test_a_machine_smaller_than_a_job_asks_is_never_chosen_however_little_it_used():

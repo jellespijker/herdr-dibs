@@ -319,7 +319,7 @@ def give_turns(store: Store, state: dict, settings: Settings, now: float) -> obj
     present = {i: j for i, j in state["jobs"].items() if not (j["status"] == "waiting" and "lost" in j)}
     for job in present.values():
         if job["status"] == "waiting":  # the same work may have ended while this one stood in line
-            job["uses"] = uses(store.busy(state).get(work(job), []))
+            job["uses"] = uses(job, store.busy(state))
     turn = schedule(settings, present, state["machines"], state["used"], state["sticky"], state["off"], now, store.times(state))
     for n, (job_id, machine, devices) in enumerate(turn.grants):
         job = state["jobs"][job_id]
@@ -481,7 +481,7 @@ class Connection:
             wait, waited, place = requirements(job, settings)["wait"], message.get("waited", 0.0), message.get("place")
             job["deadline"] = now + max(wait - waited, 10.0)  # time to measure the machines at least once
             job["since"] = now - (waited or waited_before(state, job, now))
-            job["uses"] = uses(self.store.busy(state).get(work(job), []))
+            job["uses"] = uses(job, self.store.busy(state))
             job["grows"] = grows(job, self.store.sizes(state).get(work(job), []), settings, state["machines"], state["off"])
             if place and (not place["machine"] or place["machine"] in settings.machines):
                 seen = state["machines"].get(place["machine"])

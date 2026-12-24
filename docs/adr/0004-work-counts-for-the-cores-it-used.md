@@ -2,13 +2,16 @@
 
 A job that asks for cores mostly uses fewer: on a recorded day of 6,640 jobs, browser tests were given 2.1 cores and used 1.1, and builds were given 4.9 and used 3.7. The rest stood idle while others waited. So a job now counts for the most that the same work (project, kind and label) used in its last five runs of 20 seconds or longer, and never for more than it asks. It counts for that as long as it runs.
 
-What it asks keeps three meanings: new work counts for it, the job is told that it may use it, and a machine that has less is never chosen. A job that needs a whole machine still gets one.
+New work has no such past. It counts for one and a half times the most that the last twenty other pieces of work of its project and kind used, and for all it asks while fewer than five are known.
+
+What it asks keeps three meanings: the count is never higher, the job is told that it may use it, and a machine that has less is never chosen. A job that needs a whole machine still gets one.
 
 In a replay of that day the average wait went from 494 to 256 seconds, and it was shorter in each quarter of the day; 64 jobs instead of 149 gave up. Machines were too full for about 0.26 % of all work, against 0.07 % before. Those seconds are the simulator's; only the comparison counts.
 
 ## Considered
 
 - **The middle of the last runs instead of the most**: the same waits, but machines too full twice as often.
+- **New work for exactly what similar work used**: 15 % shorter waits instead of 6 %, but machines too full 2.5 times as often (six runs each), because now and then new work is much heavier than the rest.
 - **A new rule for whose turn it is**, which also counted what was used: it gained less, and made the busiest hours worse.
 - **Asking agents to lower `--cores`**: done for days with a hint, and most jobs still asked too much.
 

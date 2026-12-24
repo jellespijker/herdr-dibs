@@ -122,9 +122,10 @@ dibs advice --json   # the same for a script
 - Start a headless Chrome with `--use-angle=gl --enable-gpu`. Without them it can draw on the processor: 6 or 7 cores for a few
   pictures a second, so the test hangs and slows down everybody on that machine. And give each test a time limit of its own.
 - An equal label also decides how many cores your job counts for: the most that the same work used in its last five runs of 20
-  seconds or longer, and never more than it asks. `DIBS_CORES` stays what you asked. New work counts for all it asks, so it waits longer.
+  seconds or longer, and never more than it asks. `DIBS_CORES` stays what you asked. New work counts for half as
+  much again as other work of its project and kind used lately, or for all it asks while little is known; so it waits longer.
 - So ask for what the job uses at its busiest: `--cores` is the limit, and a machine smaller than that is never chosen. `dibs` says
-  so if it is clearly wrong ("counts for 10 cores, but this project's jobs of this kind used at most 5.2"): while new work waits, and
+  so if it is clearly wrong ("asks for 10 cores, but this project's jobs of this kind used at most 5.2"): while new work waits, and
   when a job starts. Then stop the waiting job, change the script and start it again; it keeps the time waited.
 - Start independent tests as separate jobs; they spread over the machines, and the line keeps it fair. Give each its own output
   folder. Put pieces of less than about 20 seconds together in one job of a fixed size ("rules, 10 seeds").

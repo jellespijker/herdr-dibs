@@ -142,8 +142,8 @@ def test_the_tip_comes_when_the_job_starts(farm: Farm):
     (farm.tmp / "state/history.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     start = ("run", "--kind", "build", "--project", "game", "--on", "big")
     r = farm.dibs(*start, "--label", "models six", "--", "echo", "hi")
-    assert r.stdout == "hi\n" and "counts for 6 cores" in r.stderr and "--cores 3 starts sooner" in r.stderr
-    assert "counts for" not in farm.dibs(*start, "--cores", "3", "--", "true").stderr
+    assert r.stdout == "hi\n" and "asks for 6 cores" in r.stderr and "--cores 3 starts sooner" in r.stderr
+    assert "asks for" not in farm.dibs(*start, "--cores", "3", "--", "true").stderr
 
 
 def test_the_tip_comes_while_the_job_waits(farm: Farm):
@@ -151,7 +151,7 @@ def test_the_tip_comes_while_the_job_waits(farm: Farm):
     row = {"at": time.time() - 60, "what": "ended", "code": 0, "secs": 100, "project": "game", "kind": "node", "machine": "big",
            "label": "proof", "devices": [], "from": "x", "used": {"cores": 2.3, "mem": 1.0}}  # fmt: skip
     (farm.tmp / "state/history.jsonl").write_text("".join(json.dumps(row | {"id": f"{n:012}", "label": f"p{n}"}) + "\n" for n in range(5)))
-    farm.start("run", "--on", "big", "--cores", "8", "--label", "first", "--", "sleep", "20")
+    farm.start("run", "--on", "big", "--cores", "14", "--label", "first", "--", "sleep", "20")
     farm.until(lambda s: s["running"])
     start = ("run", "--project", "game", "--kind", "node", "--on", "big", "--wait", "6s", "--label", "proof")
     assert "stop it and start it again with --cores 3" in farm.dibs(*start, "--cores", "12", "--", "true").stderr
