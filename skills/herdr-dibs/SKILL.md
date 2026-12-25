@@ -30,7 +30,8 @@ its own place (it contains `dibs run`), just run the script.
 Light work (reading files, git, a test of a second or two) needs no place.
 
 **Frame rates**: when the game is meant for a handheld, measure there with `play`; it is the real thing and leaves the large
-machines to others. Otherwise use `time`. Compare only numbers of the same machine. Put all measurements of one round in
+machines to others. Otherwise use `time`. A number from a `browser` job says little: others work on that machine at the same time.
+Compare only numbers of the same machine. Put all measurements of one round in
 **one job**: every `time` job needs a whole empty machine, and while that is being emptied hardly anything new starts there.
 
 ## Where it runs
@@ -125,6 +126,10 @@ dibs advice --json   # the same for a script
   says `SwiftShader` or `llvmpipe`: `gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)`.
   Where a machine has two graphics chips, `gl-egl` may take the small one; for the NVIDIA card add
   `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json`. Give each test a time limit of its own.
+- Put that time limit **inside** the job: `dibs run ... -- timeout 280 node test.mjs`. With `timeout 280 dibs run ...` the waiting
+  counts too, and a test that stood in line is ended before it began. `--wait` says how long it may stand in line.
+- Several browser tests at once: do not say `--on here` for them. A person's own computer often takes only one browser at a time,
+  so they run one after the other there. With a script as above, `dibs` spreads them over the machines.
 - Graphics memory: a browser job counts for 0.3 GB, or what the person's settings say; a 3D page takes 0.8 to 1.5 GB. For large
   pictures or films say `--vram 2G`, so that the job starts only where that much is free now. A browser that loses its WebGL context probably found the card full.
 - ComfyUI keeps its models on the card after a batch. Let the script of an `ai` job release them at its end, also when it failed: if
