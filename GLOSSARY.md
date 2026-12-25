@@ -78,6 +78,10 @@ _Avoid_: Server, master, coordinator
 Said of a **Job** that has held its **Place** longer than its **Kind** normally takes. It is shown, never ended automatically.
 _Avoid_: Expired, stale, timed out
 
+**Does nothing**:
+Said of a **Job** whose programs have used no processor time for ten minutes, so that it probably hangs. Its **Agent** hears it once; it is never ended automatically.
+_Avoid_: Idle, dead, frozen
+
 ### What is learned
 
 **History**:

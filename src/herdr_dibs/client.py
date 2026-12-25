@@ -460,6 +460,8 @@ class Run:
         elif ev == "waiting":
             self.spoke = True
             say(event["text"])
+        elif ev == "note":
+            say(event["text"])
         elif ev == "place" and not self.child:
             self.begin(event)
         elif ev == "end" and self.child and not self.asked_to_stop:

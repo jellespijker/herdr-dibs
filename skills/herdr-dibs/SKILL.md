@@ -158,6 +158,8 @@ Reading a device's status or logs needs no place.
 ## Waiting and exit codes
 
 - `dibs` says on stderr every 30 seconds where the job is in line and who holds the machines. That is not a hang.
+- "this job has done nothing on … for 10:00": it probably hangs. Nobody ends it for you, and others wait for its place: look at
+  its output there, and stop it if so. A time limit of its own in the test does this without you.
 - It gives up after 15 minutes in line (30 for `time` and `play`); `--wait 1h` changes that (at least 10 seconds), and limits only the waiting. Your
   shell tool may stop sooner, and a stopped `dibs run` loses its place. So run it in the background.
 

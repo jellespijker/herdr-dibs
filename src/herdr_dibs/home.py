@@ -44,6 +44,8 @@ TURN_EVERY = 1.0  # seconds; time passes, so the line is judged again also when 
 BACK_WITHIN = 600.0  # who comes back so soon after "no place in time" goes on with the time it has waited
 KEEP_HISTORY = 8_000_000  # bytes; past this the oldest quarter goes, so that it is not rewritten for every job
 WATCH_EVERY = 30.0  # seconds between two looks at what running jobs use
+STILL_CORES = 0.01  # a job that uses less than this between two looks does nothing
+STILL_AFTER = 600.0  # seconds without doing anything after which its agent hears of it
 EMPTY: dict = {"jobs": {}, "machines": {}, "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "waited": []}
 EMPTY |= {"seen": 0.0, "back": 0.0}  # the last look at the failures; the last return of forgotten jobs
 
@@ -356,6 +358,7 @@ def note_probe(state: dict, results: dict, settings: Settings, now: float) -> No
                 job["at_work"] = now
                 cpu, mem = working[job["id"]]
                 old_used = job.get("used", {"cpu": 0, "mem": 0})
+                note_still(job, cpu, now)
                 since = max(1.0, secs - job.get("prep", 0))
                 job["used"] = {"cpu": max(cpu, old_used["cpu"]), "mem": max(mem, old_used["mem"]), "secs": since}
             elif "used" not in job:
@@ -363,6 +366,26 @@ def note_probe(state: dict, results: dict, settings: Settings, now: float) -> No
         ours = sum(j["cores"] for j in state["jobs"].values()
                    if j["status"] == "running" and j["machine"] == name and now - j["started"] > 5)  # fmt: skip
         state["machines"][name] = {**seen, "at": now, "up": True, "asked": 0, "other": round(max(0.0, seen["busy"] - ours), 1)}
+
+
+def note_still(job: dict, cpu: float, now: float) -> None:
+    """Since when the job does nothing. One look at which it did something is enough to begin again."""
+    last = job.get("still")
+    if not last:
+        job["still"] = {"cpu": cpu, "at": now, "since": now}
+    elif now - last["at"] >= 10:  # two looks close together say little
+        # Less than before: some of its programs ended, so it does something.
+        still = 0 <= cpu - last["cpu"] < STILL_CORES * (now - last["at"])
+        job["still"] = {**last, "cpu": cpu, "at": now} if still else {"cpu": cpu, "at": now, "since": now}
+
+
+def does_nothing(job: dict) -> float:
+    """For how many seconds, as far as was seen; 0 when it is too short to say anything, or when that is usual for such work."""
+    still = job.get("still")
+    if not still or job["status"] != "running" or job["devices"] or {job["base"], job["kind"]} & {"ai", "play"}:
+        return 0.0  # it may wait for a device, a person or a program that runs there anyway
+    secs = still["at"] - still["since"]
+    return secs if secs >= STILL_AFTER else 0.0
 
 
 def due(state: dict, names: list[str], now: float, age: float = PROBE_EVERY) -> list[str]:
@@ -589,8 +612,13 @@ class Connection:
                     self.grant(state, settings, job)
                     if job["status"] == "held":
                         return
-                elif job["machine"] and now - job["started"] >= 8:  # soon a first time, so that short jobs are measured too
-                    self.ask(state, settings, job, due(state, [job["machine"]], now, WATCH_EVERY if job.get("used") else 5))
+                elif job["machine"]:
+                    if does_nothing(job) and not job["still"].get("told"):
+                        job["still"]["told"] = True
+                        self.send(ev="note", text=f"this job has done nothing on {job['machine']} for {clock(does_nothing(job))}. "
+                                  "Does it hang? It is not ended for that; look at it, and end it yourself if it does")  # fmt: skip
+                    if now - job["started"] >= 8:  # soon a first time, so that short jobs are measured too
+                        self.ask(state, settings, job, due(state, [job["machine"]], now, WATCH_EVERY if job.get("used") else 5))
             stamp = self.store.stamp()
 
     def nothing_new(self, state: dict, settings: Settings, job_id: str, session: str, told: float | None, now: float) -> bool:
@@ -600,7 +628,7 @@ class Connection:
         if job["status"] == "waiting":
             names = candidates(job, settings, state["off"]) if wants_machine(job, settings) else []
             return now < job["deadline"] and not due(state, names, now)
-        if told != job["started"]:
+        if told != job["started"] or (does_nothing(job) and not job["still"].get("told")):
             return False
         names = [job["machine"]] if job["machine"] and now - job["started"] >= 8 else []
         return not due(state, names, now, WATCH_EVERY if job.get("used") else 5)
@@ -670,7 +698,7 @@ class Connection:
                 job |= {"status": "waiting", "machine": "", "devices": [], "started": None, "tried": tried}
                 if name:  # it may have started something there before the connection broke
                     state["sweeps"].append({"id": job["id"], "machine": name, "at": now})
-                for what in ("used", "prep", "at_work"):  # what it did there says nothing about the next machine
+                for what in ("used", "prep", "at_work", "still"):  # what it did there says nothing about the next machine
                     job.pop(what, None)
                 job["deadline"] = max(job["deadline"], now + 2 * AGAIN_AFTER)
                 if all(tried.get(n, [0])[0] >= TRIES for n in candidates(job, settings, state["off"])):
@@ -742,7 +770,8 @@ def snapshot(state: dict, settings: Settings, turn: object, now: float) -> dict:
             "secs": now - (j["started"] or j["since"]), "lost": "lost" in j, "front": bool(j.get("front")),
             "urgent": (j.get("urgent") or {}).get("why", ""), "spare": rank(j) == 3, "agent": j.get("agent", ""),
             "wait": j["deadline"] - j["since"] if j["status"] == "waiting" else None,
-            "overdue": j["status"] == "running" and now - j["started"] > j["overdue"], "why": turn.why.get(j["id"], ""),
+            "overdue": j["status"] == "running" and now - j["started"] > j["overdue"],
+            "still": does_nothing(j), "why": turn.why.get(j["id"], ""),
             "counts": counts(j, settings, state["off"]) if j["status"] == "waiting" else {},
         }  # fmt: skip
 

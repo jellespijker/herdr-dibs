@@ -506,6 +506,20 @@ def test_what_a_job_used_on_an_unreachable_machine_is_forgotten(farm: Farm):
     assert back["status"] == "waiting" and "used" not in back and "prep" not in back
 
 
+def test_an_agent_hears_once_that_its_job_does_nothing(farm: Farm):
+    from herdr_dibs.home import Store
+
+    job = farm.start("run", "--kind", "browser", "--label", "stuck", "--", "sleep", "9")
+    farm.until(lambda state: "stuck" in names(state, "running"))
+    store = Store(next(farm.tmp.rglob("state.json")).parent)
+    with store.open() as state:
+        now = time.time()
+        next(iter(state["jobs"].values()))["still"] = {"cpu": 0.0, "at": now, "since": now - 720}
+    assert "DOES NOTHING for 12:0" in farm.dibs("status", "--no-look").stdout
+    _, said = job.communicate(timeout=30)
+    assert job.returncode == 0 and said.count("this job has done nothing on big for 12:0") == 1 and "Does it hang?" in said
+
+
 def test_a_job_on_my_own_computer_lets_my_programs_go_first(farm: Farm):
     farm.settings(SETTINGS + MINE.format(os.uname().nodename))
     idle = "$(cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/cpu.idle 2>/dev/null)"

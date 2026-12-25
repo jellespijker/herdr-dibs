@@ -9,7 +9,7 @@ from pathlib import Path
 from conftest import Farm
 from herdr_dibs import home
 from herdr_dibs.advice import advise, tip
-from herdr_dibs.home import note_probe
+from herdr_dibs.home import does_nothing, note_probe
 from herdr_dibs.remote import PROBE, parse_probe
 from herdr_dibs.settings import Settings
 
@@ -115,6 +115,26 @@ def test_copying_is_told_apart_from_working():
     note_probe(state, {"one": {**seen}}, settings, 1050.0)  # an older client says nothing about jobs
     note_probe(state, {"one": {**seen, "jobs": {job["id"]: [20.0, 0.5]}}}, settings, 1060.0)
     assert job["prep"] == 40 and job["used"] == {"cpu": 20.0, "mem": 0.5, "secs": 20.0}
+
+
+def test_a_job_that_does_nothing_is_noticed():
+    settings = Settings({"machines": {"one": {"ssh": "x", "cores": 4}}})
+    job = {"id": "0123456789ab", "status": "running", "machine": "one", "started": 1000.0, "cores": 1,
+           "base": "browser", "kind": "browser", "devices": []}  # fmt: skip
+    state = {"jobs": {job["id"]: job}, "machines": {}}
+
+    def look(at: float, cpu: float) -> float:
+        note_probe(state, {"one": {"hostname": "h", "cores": 4, "busy": 0.0, "jobs": {job["id"]: [cpu, 0.5]}}}, settings, at)
+        return does_nothing(job)
+
+    # What waits for the job from outside uses a little now and then: 0.06 s in 30 s is still nothing.
+    assert [look(1030.0 + 30 * n, 20 + 0.06 * n) for n in range(20)] == [0.0] * 20
+    assert look(1630.0, 21.2) == 600 and look(1635.0, 21.5) == 600  # too soon after the last look to say anything
+    assert look(1660.0, 21.7) == 0  # it works again
+    assert [look(1660.0 + 30 * n, 21.7) for n in range(1, 21)][-2:] == [0.0, 600.0]
+    for other in ({"kind": "ai", "base": "ai"}, {"devices": ["printer"]}, {"status": "waiting"}):
+        assert does_nothing({**job, **other}) == 0  # it waits for something else, and that is usual
+    assert look(2300.0, 5.0) == 0  # a part of it ended, so something happened
 
 
 def test_a_line_behind_the_line_is_noticed():

@@ -77,6 +77,7 @@ def job_row(j: dict, before: str = "   ") -> Row:
     marks = [(f"  urgent: {j['urgent']}", YELLOW)] if j["urgent"] else []
     marks += [(f"  {text}", color) for on, text, color in (
         (j["front"], "moved to the front", YELLOW), (j["lost"], "connection lost", RED), (j["overdue"], "overdue", RED),
+        (j.get("still"), f"does nothing for {clock(j.get('still') or 0)}", RED),
         (j.get("spare") and j["status"] == "waiting", "only when nobody else waits", DIM)) if on]  # fmt: skip
     return Row([(before, DIM), (f"{took}  ", DIM), (j["project"], ""), (f"  {words}{cores_text(j)}", DIM), *marks], ("job", j["id"]))
 
