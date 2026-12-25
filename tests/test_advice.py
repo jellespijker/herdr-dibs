@@ -114,7 +114,22 @@ def test_copying_is_told_apart_from_working():
     note_probe(state, {"one": {**seen, "jobs": {}}}, settings, 1040.0)
     note_probe(state, {"one": {**seen}}, settings, 1050.0)  # an older client says nothing about jobs
     note_probe(state, {"one": {**seen, "jobs": {job["id"]: [20.0, 0.5]}}}, settings, 1060.0)
-    assert job["prep"] == 40 and job["used"] == {"cpu": 20.0, "mem": 0.5, "secs": 20.0}
+    assert job["prep"] == 40 and job["used"] == {"cpu": 20.0, "mem": 0.5, "secs": 20.0, "last": 20.0}
+
+
+def test_the_work_of_programs_that_ended_still_counts():
+    settings = Settings({"machines": {"one": {"ssh": "x", "cores": 4}}})
+    job = {"id": "0123456789ab", "status": "running", "machine": "one", "started": 1000.0, "cores": 1}
+    state = {"jobs": {job["id"]: job}, "machines": {}}
+
+    def look(at: float, cpu: float) -> float:
+        note_probe(state, {"one": {"hostname": "h", "cores": 4, "busy": 0.0, "jobs": {job["id"]: [cpu, 0.5]}}}, settings, at)
+        return job["used"]["cpu"]
+
+    # One browser after another: the second begins at nothing.
+    assert [look(1030, 25.0), look(1060, 50.0), look(1090, 4.0), look(1120, 34.0), look(1150, 60.0)] == [25, 50, 50, 80, 106]
+    del job["used"]["last"]  # written by a program of before this was counted
+    assert look(1180, 70.0) == 106 and look(1210, 90.0) == 126
 
 
 def test_a_job_that_does_nothing_is_noticed():

@@ -360,7 +360,9 @@ def note_probe(state: dict, results: dict, settings: Settings, now: float) -> No
                 old_used = job.get("used", {"cpu": 0, "mem": 0})
                 note_still(job, cpu, now)
                 since = max(1.0, secs - job.get("prep", 0))
-                job["used"] = {"cpu": max(cpu, old_used["cpu"]), "mem": max(mem, old_used["mem"]), "secs": since}
+                # `cpu` is of the programs that live now. What a closed browser used is gone from it, so each rise is added up.
+                more = max(0.0, cpu - old_used.get("last", old_used["cpu"]))
+                job["used"] = {"cpu": round(old_used["cpu"] + more, 2), "mem": max(mem, old_used["mem"]), "secs": since, "last": cpu}
             elif "used" not in job:
                 job["prep"] = round(secs, 1)  # nothing of it runs there yet: it copies its files
         ours = sum(j["cores"] for j in state["jobs"].values()
