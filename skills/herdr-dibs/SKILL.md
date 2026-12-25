@@ -139,6 +139,8 @@ dibs advice --json   # the same for a script
   Give a long row a longer `--wait`.
 - **No line of your own behind this one.** Take old locks, slot files and "at most N runs" loops out of a script that runs under
   `dibs` (when `DIBS_JOB` is set). Otherwise your job holds a place while it stands still.
+- Keep a `time` job under about 10 minutes, with a time limit of its own, and let it print after every round: everybody else waits
+  for that whole machine. Cut a longer measurement into several jobs, or start it with `--when-quiet`.
 - Before and after a change: run both with `--kind time` and the same `--on NAME`, or both in one job. Label them apart.
 - "Speed not known yet (1 of 3 the same)" means that one piece of the same work ran on several machines, and three are needed.
   Do not guess from it, and do not run jobs only to fill the table.
