@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import os
+import random
 import subprocess
+import threading
 import time
+from collections.abc import Callable
+from typing import TypeVar
+
+T = TypeVar("T")
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
 
@@ -112,11 +118,29 @@ def clean_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k != "DIBS_JOB"}
 
 
+def patiently(begin: Callable[[], T], seconds: float = 120) -> T:
+    """Starts a program or a thread, also when this computer can start nothing for a moment: a script that starts itself
+    without end takes all places a person has for processes. A job in line must outlive that."""
+    until = time.monotonic() + seconds
+    while True:
+        try:
+            return begin()
+        except (BlockingIOError, RuntimeError):  # what a new process and a new thread say then
+            if time.monotonic() > until:
+                raise
+            time.sleep(random.uniform(0.5, 2.0))
+
+
+def aside(work: Callable[..., None], *args: object) -> None:
+    """Does this in a thread of its own."""
+    patiently(lambda: threading.Thread(target=work, args=args, daemon=True).start())
+
+
 def script(host: str, text: str, *args: str, timeout: float = 20) -> str | None:
     command = ssh_command(host, "sh", "-s", "--", *args) if host else ["sh", "-s", "--", *args]
     try:
-        r = subprocess.run(command, input=text, capture_output=True, text=True, timeout=timeout,
-                           env=clean_env(), start_new_session=True)  # fmt: skip
+        r = patiently(lambda: subprocess.run(command, input=text, capture_output=True, text=True, timeout=timeout,
+                                             env=clean_env(), start_new_session=True))  # fmt: skip
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout if r.returncode == 0 or r.stdout else None

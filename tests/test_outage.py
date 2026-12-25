@@ -6,6 +6,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -284,3 +285,42 @@ def test_a_job_goes_on_when_its_messages_cannot_be_written(farm: Farm):
         assert p.poll() is None
         (farm.tmp / "go").touch()
         assert p.wait(25) == 0 and ran.exists() and long.wait(10) == 0
+
+
+FULL = """
+import subprocess, sys, threading
+root = sys.argv.pop(1)
+sys.path.insert(0, root + "/src")
+sys.argv[0] = root + "/bin/dibs"  # what it starts of itself is the real one
+left = {"thread": 4, "process": 4}
+def full(what, begin, error, first):
+    count = [0]
+    def start(*args, **more):
+        count[0] += 1
+        if count[0] > first and left[what]:
+            left[what] -= 1
+            raise error
+        return begin(*args, **more)
+    return start
+threading.Thread.start = full("thread", threading.Thread.start, RuntimeError("can't start new thread"), 0)
+subprocess.Popen.__init__ = full("process", subprocess.Popen.__init__, BlockingIOError(11, "Resource temporarily unavailable"), 0)
+from herdr_dibs.cli import main
+code = main()
+print("left", left["thread"], left["process"], file=sys.stderr)
+sys.exit(code)
+"""
+
+
+def test_a_job_outlives_a_moment_in_which_this_computer_can_start_nothing(farm: Farm) -> None:
+    """A script that starts itself without end takes every place for processes; a job in line must wait, not crash."""
+    run = farm.tmp / "full.py"
+    run.write_text(FULL)
+    root = Path(__file__).parent.parent
+    p = subprocess.run(
+        [sys.executable, run, root, "run", "--on", "small", "--", "echo", "it ran"],
+        env=farm.env, cwd=farm.tmp, capture_output=True, text=True, timeout=100,
+    )  # fmt: skip
+    assert (p.returncode, p.stdout) == (0, "it ran\n"), p.stderr
+    assert "left 0 0" in p.stderr  # it did meet all of that
+    assert "without a place" not in p.stderr
+    assert all(m["up"] for m in farm.status()["machines"] if m["name"] == "small")  # nor was the other machine blamed

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import PROTOCOL, TROUBLE
 from .model import EXIT_FULL, EXIT_NO_HOME, EXIT_UNREACHABLE, GRACE, DibsError, clock
-from .remote import JOB_DIR, clean_env, measure, probe, ssh_command, sweep, tidy
+from .remote import JOB_DIR, aside, clean_env, measure, patiently, probe, ssh_command, sweep, tidy
 from .settings import home_name, remember_devices, state_dir
 
 HOME_PROGRAM = "~/.local/share/herdr-dibs/dibs.pyz"
@@ -61,15 +61,19 @@ class Home:
         host = home_name()
         command = ssh_command(host, f"exec python3 {HOME_PROGRAM} _home") if host else [*own_program(), "_home"]
         try:
-            self.process = subprocess.Popen(
+            self.process = patiently(lambda: subprocess.Popen(  # a home that is away is something else: then jobs run without a place
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 env=clean_env(), start_new_session=True, bufsize=0,
-            )  # fmt: skip
+            ))  # fmt: skip
         except OSError as err:
             raise NoHome(str(err)) from err
         self.lock = threading.Lock()
         hello: queue.Queue = queue.Queue()
-        threading.Thread(target=self._read, args=(hello,), daemon=True).start()
+        try:
+            aside(self._read, hello)
+        except RuntimeError as err:
+            self.process.kill()
+            raise NoHome(str(err)) from err
         try:
             first = hello.get(timeout=25)  # a home that is very busy starts slowly; giving up and trying again makes it busier
         except queue.Empty:
@@ -302,7 +306,7 @@ class Run:
             command = self.command
             if self.place.get("gently") and not self.place["ssh"]:
                 command, self.most = gently(command, ceiling(self.place.get("mem", 0)))
-            self.child = subprocess.Popen(command, env={**os.environ, **env})
+            self.child = patiently(lambda: subprocess.Popen(command, env={**os.environ, **env}))
         except OSError as err:
             say(f"{self.command[0]}: {err.strerror}")
             self.inbox.put(("exit", 127 if isinstance(err, FileNotFoundError) else 126))
@@ -313,17 +317,17 @@ class Run:
             code = child.wait()
             self.inbox.put(("exit", 128 - code if code < 0 else code))
 
-        threading.Thread(target=wait, daemon=True).start()
+        aside(wait)
 
     def set_guard(self) -> None:
         """A tiny shell that outlives us: if we are killed, it ends what is left of the job, here and there. The first shell
         leaves at once, so that the guard is no child of ours: who ends a whole tree of processes does not find it."""
         ends = 'exec 3<&0; { [ "$(head -c 2)" = ok ] || exec "$@"; } <&3 3<&- &'
-        self.guard = subprocess.Popen(
+        self.guard = patiently(lambda: subprocess.Popen(
             ["sh", "-c", ends, "dibs-guard", *own_program(), "_guard", self.job["id"], self.place["ssh"]],
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             env=clean_env(), start_new_session=True, bufsize=0,
-        )  # fmt: skip
+        ))  # fmt: skip
         self.guard.wait()
 
     def dismiss_guard(self) -> None:
@@ -363,7 +367,7 @@ class Run:
             self.inbox.put(("probed", {name: measure(host)}))
 
         for name, host in machines.items():
-            threading.Thread(target=one, args=(name, host), daemon=True).start()
+            aside(one, name, host)
 
     # The whole story.
 
@@ -395,7 +399,7 @@ class Run:
                 if trouble and trouble != self.trouble:
                     say(f"the home cannot do its work ({trouble}); this job {'runs on' if self.child else 'keeps waiting'}")
                 self.trouble = trouble  # "" when it is the network this time
-                threading.Thread(target=self.reattach, daemon=True).start()
+                aside(self.reattach)
             elif kind == "back":
                 self.home = value
             elif kind == "probed" and self.home:
