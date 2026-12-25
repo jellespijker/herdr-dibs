@@ -121,6 +121,10 @@ dibs advice --json   # the same for a script
   is being emptied for a large one. "other" or a cut-off command as a label does not help.
 - Start a headless Chrome with `--use-angle=gl --enable-gpu`. Without them it can draw on the processor: 6 or 7 cores for a few
   pictures a second, so the test hangs and slows down everybody on that machine. And give each test a time limit of its own.
+- Graphics memory: a browser job counts for 0.3 GB. For large pictures or films say `--vram 2G`, so that the job starts only where
+  that much is free now. A browser that loses its WebGL context probably found the card full.
+- ComfyUI keeps its models on the card after a batch. Let the script of an `ai` job release them at its end, also when it failed: if
+  `/queue` has nothing running or waiting, `POST /free` with `{"unload_models": true, "free_memory": true}`. Never restart it.
 - An equal label also decides how many cores your job counts for: the most that the same work used in its last five runs of 20
   seconds or longer, and never more than it asks. `DIBS_CORES` stays what you asked. New work counts for half as
   much again as other work of its project and kind used lately, or for all it asks while little is known; so it waits longer.
