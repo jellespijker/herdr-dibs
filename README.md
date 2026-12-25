@@ -94,7 +94,7 @@ max = { browser = 5, build = 1, ai = 1 }
 
 [machines.laptop]
 ssh = "me@laptop"
-by_request = true                       # only for jobs that say --here-too, at the lowest priority, with a limit on memory
+by_request = true                       # only for jobs that say --here-too, at the lowest priority, with limits
 never = ["ai", "time"]
 
 [devices.printer-one]
@@ -134,6 +134,9 @@ exit $code
 That is what the first jobs of a project count for. After its first run, a job with the same label counts for the cores and the
 memory that it really used, and new work for somewhat more than similar work used; never for more cores than it asks. So more
 jobs run at once, and a machine that is not used stays free for others.
+
+On a computer with `by_request`, all jobs together use no more cores than `cores` minus `keep`, whatever they ask for, and each
+job has a limit on memory and on processes. This needs systemd.
 
 Graphics memory is different: `dibs` sees how much of a card is free, but not what each job takes. A job counts for its `--vram`,
 or for the `vram` of its kind. A page with 3D pictures often takes 0.8 to 1.5 GB; when a card is full, pages lose their picture.

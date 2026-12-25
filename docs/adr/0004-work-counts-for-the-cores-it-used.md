@@ -21,3 +21,5 @@ In a replay of that day the average wait went from 494 to 256 seconds, and it wa
 ## Consequences
 
 The cores that a person keeps free on a machine stay free by the count, not by a limit: a job that suddenly uses more than in its last runs, up to what it asks, takes them for a while. What it uses beyond its count is seen as other work there: once that is more than the kept cores, nothing new starts until it is over. Who wants fewer jobs there lowers the number of jobs of that machine.
+
+The person's own computer (`by_request`) is the exception: there all jobs together have a real limit, `cores` minus `keep`, because the person works on it. A job that asked for 2 cores used 10 there.

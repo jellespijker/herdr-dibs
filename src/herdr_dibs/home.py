@@ -655,6 +655,7 @@ class Connection:
             ev="place", machine=name, ssh=ssh_name(settings, state, name, job["from"]) if name else "",
             cores=told, sweeps=sweeps, devices=job["devices"], until=job.get("until"),
             gently=bool(name and settings.machines[name]["by_request"]), mem=job.get("mem", 0),
+            share=[settings.machines[name][k] for k in ("cores", "keep")] if name else None,
             addresses=[settings.devices[d]["address"] for d in job["devices"]],
         )  # fmt: skip
 

@@ -190,6 +190,7 @@ def status(look: bool) -> dict:
     return state
 
 
+TOGETHER = "dibs.slice"  # all jobs on the person's own computer; a name with "-" would be a part of another group
 MOST_TASKS = 1500  # processes and threads of one job on the person's own computer; a browser has about 300
 
 
@@ -199,16 +200,30 @@ def ceiling(asked: float) -> float:
     return round(max(total / 2, asked * 1.25), 1)
 
 
-def gently(command: list[str], most: float) -> tuple[list[str], float]:
+def together(cores: float) -> list[str]:
+    """The group in which all jobs here share this many cores; none when that is the whole computer, or when it cannot be made."""
+    if not 0 < cores < (os.cpu_count() or 1):
+        return []
+    share = ["systemctl", "--user", "set-property", "--runtime", TOGETHER, "CPUWeight=idle", f"CPUQuota={round(cores * 100)}%"]
+    try:
+        made = subprocess.run(share, capture_output=True, stdin=subprocess.DEVNULL, timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        made = False
+    return [f"--slice={TOGETHER}"] if made else []
+
+
+def gently(command: list[str], most: float, cores: float = 0) -> tuple[list[str], float]:
     """The same command, but the programs of the person at this computer always go first. And the most memory it gets, 0 = no limit.
 
     Where systemd puts each program in a group of its own, "nice" hardly counts between groups; an idle group does.
-    The limit is for a job that starts itself again without end: it must end alone, and not take the whole desktop along."""
+    The limit is for a job that starts itself again without end: it must end alone, and not take the whole desktop along.
+    `cores`: what all jobs here may use together, 0 = no limit. A job that asks for two can use every core otherwise."""
     if not shutil.which(command[0]):
         return command, 0  # it fails in the usual way
     group = ["systemd-run", "--user", "--scope", "--quiet", "--expand-environment=no", "--property=CPUWeight=idle"]
     limit = [f"--property=MemoryMax={int(most * 1024)}M", "--property=MemorySwapMax=0", "--property=OOMPolicy=kill",
              f"--property=TasksMax={MOST_TASKS}"]  # fmt: skip
+    group += together(cores)
     for more, gets in ((limit, most), ([], 0)):  # an older systemd does not know all of these
         try:
             if subprocess.run([*group, *more, "--", "true"], capture_output=True, stdin=subprocess.DEVNULL, timeout=5).returncode == 0:
@@ -305,7 +320,8 @@ class Run:
         try:
             command = self.command
             if self.place.get("gently") and not self.place["ssh"]:
-                command, self.most = gently(command, ceiling(self.place.get("mem", 0)))
+                cores, keep = self.place.get("share") or (0, 0)  # an older home does not tell
+                command, self.most = gently(command, ceiling(self.place.get("mem", 0)), (cores or os.cpu_count() or 1) - keep)
             self.child = patiently(lambda: subprocess.Popen(command, env={**os.environ, **env}))
         except OSError as err:
             say(f"{self.command[0]}: {err.strerror}")

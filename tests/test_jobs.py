@@ -694,6 +694,35 @@ def test_a_job_on_my_own_computer_cannot_take_all_of_it(tmp_path: Path, monkeypa
     assert r.returncode != 0 and 5 < r.stdout.count("x") <= 30
 
 
+def test_jobs_on_my_own_computer_share_the_cores_that_i_do_not_keep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    if gently(["true"], 1)[1] == 0 or (os.cpu_count() or 1) < 2:
+        pytest.skip("no systemd that sets limits here")
+    group = f"dibstest{os.getpid()}.slice"  # not the group of the real jobs on this computer
+    monkeypatch.setattr("herdr_dibs.client.TOGETHER", group)
+    look = "cd /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/.. && pwd && cat cpu.max cpu.idle"
+    try:
+        said = [subprocess.run(gently(["sh", "-c", look], 0.5, 1.5)[0], capture_output=True, text=True, timeout=20).stdout for _ in "ab"]
+        assert said[0] == said[1] and said[0].split()[1:] == ["150000", "100000", "1"] and group in said[0]
+        free = subprocess.run(gently(["sh", "-c", look], 0.5, os.cpu_count())[0], capture_output=True, text=True, timeout=20).stdout
+        assert group not in free  # all cores are for jobs: nothing to limit
+    finally:
+        subprocess.run(["systemctl", "--user", "revert", group], capture_output=True)
+        subprocess.run(["systemctl", "--user", "stop", group], capture_output=True)
+
+
+@pytest.mark.parametrize(("cores", "keep", "may"), [(640, 636, 4), (0, 0, os.cpu_count())])
+def test_the_home_says_how_many_cores_jobs_may_use_on_my_own_computer(farm: Farm, cores: int, keep: int, may: int):
+    farm.settings(SETTINGS + MINE.format(os.uname().nodename).replace("cores = 640", f"cores = {cores}\nkeep = {keep}"))
+    program = farm.tmp / "dibs-look.py"
+    program.write_text("import sys; from herdr_dibs import cli, client\n"
+                       "client.gently = lambda command, most, cores: (print('may use', round(cores), flush=True), (command, 0))[1]\n"
+                       "sys.exit(cli.main(sys.argv[1:]))\n")  # fmt: skip
+    env = {**farm.env, "PYTHONPATH": str(Path(__file__).parent.parent / "src")}
+    r = subprocess.run([sys.executable, str(program), "run", "--here-too", "--on", "mine", "--", "true"], env=env,
+                       capture_output=True, text=True, timeout=25)  # fmt: skip
+    assert r.stdout == f"may use {may}\n", r.stderr
+
+
 def test_a_large_job_may_have_what_it_asked_for():
     half = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 1024**3 / 2
     assert ceiling(1) == round(half, 1) and ceiling(half * 2) == round(half * 2.5, 1)

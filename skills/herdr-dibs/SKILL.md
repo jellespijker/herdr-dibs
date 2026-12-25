@@ -50,7 +50,7 @@ that, and `dibs copy` brings the files. `dibs` itself logs in there only to meas
 - A plain command such as `make` runs on this computer: say `--on here`. It waits its turn there like anywhere else.
 - `--here-too` says that this computer will do as well as the others. Use it for light tests, a build or one browser, and only
   when your script can run with an empty `$DIBS_HOST`. Without it, a person's own computer is never chosen.
-  There your job runs at the lowest priority, so that the person's own programs go first: it can be slow, and is no place to measure
+  There your job runs at the lowest priority, and all jobs together get no more cores than the person gives away: it can be slow, and is no place to measure
   speed. It has few cores to give; send heavy work to the other machines.
 - Otherwise let `dibs` choose. `--on NAME` is only for before-and-after measurements, which need the same machine, and for work
   that only one machine can do. A job that names a machine waits for it while others stand free.
