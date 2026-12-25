@@ -16,6 +16,10 @@ It waits for a place, runs the command, and gives the place back, also when the 
 as they are. Use single quotes: `$DIBS_CORES` and the other variables exist only inside the job. If a script already takes
 its own place (it contains `dibs run`), just run the script.
 
+**Start it in the background** (in Claude Code: `run_in_background`) when it can take more than a minute or so, waiting included.
+A command in the foreground is often ended after two minutes. Do not put `timeout 115` before it to stay under that: the test is
+then ended half-way, and its minutes on the machine are lost.
+
 ## Which kind
 
 | Kind | For | Takes |
