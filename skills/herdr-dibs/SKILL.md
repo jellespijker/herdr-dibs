@@ -50,8 +50,8 @@ that, and `dibs copy` brings the files. `dibs` itself logs in there only to meas
 - A plain command such as `make` runs on this computer: say `--on here`. It waits its turn there like anywhere else.
 - `--here-too` says that this computer will do as well as the others. Use it for light tests, a build or one browser, and only
   when your script can run with an empty `$DIBS_HOST`. Without it, a person's own computer is never chosen.
-  There your job runs at the lowest priority, and all jobs together get no more cores than the person gives away: it can be slow, and is no place to measure
-  speed. It has few cores to give; send heavy work to the other machines.
+  There your job runs at the lowest priority, and all jobs together get no more cores than the person gives away: it can be slow,
+  and is no place to measure speed. Send heavy work to the other machines.
 - Otherwise let `dibs` choose. `--on NAME` is only for before-and-after measurements, which need the same machine, and for work
   that only one machine can do. A job that names a machine waits for it while others stand free.
 
@@ -119,10 +119,14 @@ dibs advice --json   # the same for a script
   runs. The first time `dibs` cannot know: say `--mem 10G` when a job needs more than 2 GB, such as several browser pages at once.
 - An equal label also makes your job start sooner: `dibs` then knows how long it takes, and lets a short job use a machine that
   is being emptied for a large one. "other" or a cut-off command as a label does not help.
-- Start a headless Chrome with `--use-angle=gl --enable-gpu`. Without them it can draw on the processor: 6 or 7 cores for a few
-  pictures a second, so the test hangs and slows down everybody on that machine. And give each test a time limit of its own.
-- Graphics memory: a browser job counts for 0.3 GB, or what the person's settings say; a 3D page takes 0.8 to 1.5 GB. For large pictures or films say `--vram 2G`, so that the job starts only where
-  that much is free now. A browser that loses its WebGL context probably found the card full.
+- Start a headless Chrome with `--use-angle=gl-egl --enable-gpu --ignore-gpu-blocklist`. **Not `--use-angle=gl`**: that needs a
+  screen, so it works on the person's own computer and not over ssh. There Chrome then draws on the processor without a word: 6 to
+  11 cores for a few pictures a second, and everybody on that machine gets slower. Let the test look once, and stop when the name
+  says `SwiftShader` or `llvmpipe`: `gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)`.
+  Where a machine has two graphics chips, `gl-egl` may take the small one; for the NVIDIA card add
+  `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json`. Give each test a time limit of its own.
+- Graphics memory: a browser job counts for 0.3 GB, or what the person's settings say; a 3D page takes 0.8 to 1.5 GB. For large
+  pictures or films say `--vram 2G`, so that the job starts only where that much is free now. A browser that loses its WebGL context probably found the card full.
 - ComfyUI keeps its models on the card after a batch. Let the script of an `ai` job release them at its end, also when it failed: if
   `/queue` has nothing running or waiting, `POST /free` with `{"unload_models": true, "free_memory": true}`. Never restart it.
 - An equal label also decides how many cores your job counts for: the most that the same work used in its last five runs of 20
