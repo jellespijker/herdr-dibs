@@ -144,6 +144,11 @@ dibs advice --json   # the same for a script
 - Before and after a change: run both with `--kind time` and the same `--on NAME`, or both in one job. Label them apart.
 - "Speed not known yet (1 of 3 the same)" means that one piece of the same work ran on several machines, and three are needed.
   Do not guess from it, and do not run jobs only to fill the table.
+- **Asking for cores only reserves them; it does not hold a program back.** Some take every core they find: `ffmpeg` gives each of
+  its parts threads of its own. Tie such a command to its share, on Linux with
+  `taskset -c "$(shuf -i 0-$(($(nproc) - 1)) -n "$DIBS_CORES" | paste -sd,)" COMMAND` (in single quotes behind `dibs there`).
+- Try a script that starts copies of itself with a stand-in and a limit first: one mistake can fill the computer of all agents.
+  With `xargs -I N` every N in the text is replaced, also the one in a variable's name.
 - `advice` covers all projects. If your kind uses other cores than it gets, first check that your script uses `$DIBS_CORES`; then
   set the amount in the project's `.herdr-dibs.toml`, or use `--cores` for one job. Asking 1 core and using 4 slows down
   everybody on that machine. Machines and their limits are the person's:
