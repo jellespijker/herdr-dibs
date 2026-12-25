@@ -126,6 +126,9 @@ dibs advice --json   # the same for a script
   says `SwiftShader` or `llvmpipe`: `gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)`.
   Where a machine has two graphics chips, `gl-egl` may take the small one; for the NVIDIA card add
   `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json`. Give each test a time limit of its own.
+- Does the page play video? Add `--disable-accelerated-video-decode`. `--ignore-gpu-blocklist` also switches on the video decoder of
+  the graphics chip, which Chrome leaves off for a visitor on Linux. On some chips it fails (`PIPELINE_ERROR_DECODE`), and the test
+  then blames a page that is fine.
 - Put that time limit **inside** the job: `dibs run ... -- timeout 280 node test.mjs`. With `timeout 280 dibs run ...` the waiting
   counts too, and a test that stood in line is ended before it began. `--wait` says how long it may stand in line.
 - Several browser tests at once: do not say `--on here` for them. A person's own computer often takes only one browser at a time,
