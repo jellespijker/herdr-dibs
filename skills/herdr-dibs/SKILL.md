@@ -121,7 +121,7 @@ dibs advice --json   # the same for a script
   is being emptied for a large one. "other" or a cut-off command as a label does not help.
 - Start a headless Chrome with `--use-angle=gl --enable-gpu`. Without them it can draw on the processor: 6 or 7 cores for a few
   pictures a second, so the test hangs and slows down everybody on that machine. And give each test a time limit of its own.
-- Graphics memory: a browser job counts for 0.3 GB. For large pictures or films say `--vram 2G`, so that the job starts only where
+- Graphics memory: a browser job counts for 0.3 GB, or what the person's settings say; a 3D page takes 0.8 to 1.5 GB. For large pictures or films say `--vram 2G`, so that the job starts only where
   that much is free now. A browser that loses its WebGL context probably found the card full.
 - ComfyUI keeps its models on the card after a batch. Let the script of an `ai` job release them at its end, also when it failed: if
   `/queue` has nothing running or waiting, `POST /free` with `{"unload_models": true, "free_memory": true}`. Never restart it.
@@ -149,6 +149,8 @@ dibs advice --json   # the same for a script
   `taskset -c "$(shuf -i 0-$(($(nproc) - 1)) -n "$DIBS_CORES" | paste -sd,)" COMMAND` (in single quotes behind `dibs there`).
 - Try a script that starts copies of itself with a stand-in and a limit first: one mistake can fill the computer of all agents.
   With `xargs -I N` every N in the text is replaced, also the one in a variable's name.
+- A job that lets a server on another machine do the work, such as ComfyUI, needs its place **there**: `--on` that machine, and
+  `--vram` for what the server takes. Otherwise others are put beside it on a card that is full.
 - `advice` covers all projects. If your kind uses other cores than it gets, first check that your script uses `$DIBS_CORES`; then
   set the amount in the project's `.herdr-dibs.toml`, or use `--cores` for one job. Asking 1 core and using 4 slows down
   everybody on that machine. Machines and their limits are the person's:
