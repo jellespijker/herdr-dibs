@@ -171,7 +171,9 @@ def fit(job: dict, name: str, there: list[dict], measured: dict | None, settings
         return "too little free memory" + before, 0.0
     if req["disk"] > measured["disk_free"]:
         return "too little free disk", 0.0
-    if req["vram"] and req["vram"] > measured["card"]["free"] - sum(j["vram"] for j in newer):
+    # What is free now, and what is not promised yet: a job that has just begun has hardly filled the card.
+    card = measured.get("card") or {"free": 0.0, "total": 0.0}
+    if req["vram"] and req["vram"] > min(card["free"] - sum(j["vram"] for j in newer), card["total"] - sum(j["vram"] for j in there)):
         return "too little free graphics memory", 0.0
     slow = SLOW_COSTS if measured.get("took", 0) >= SLOW_ANSWER else 0.0
     return "", (booked + other + cores) / total + m["avoid"] + slow

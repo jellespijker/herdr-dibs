@@ -44,6 +44,15 @@ def test_a_job_gets_the_emptiest_machine():
     assert turn([job("a")]).grants == [("a", "big", [])]
 
 
+def test_graphics_memory_is_not_promised_twice():
+    film = {"asked": {"vram": 3.0}, "on": ["big"]}
+    first, second = (running(job(n, **film), "big") for n in ("a", "b"))
+    assert turn([first, job("c", **film)]).grants == [("c", "big", [])]
+    # They began a minute ago and have hardly filled the card: 6 of 8 GB still look free.
+    t = turn([first, second, job("c", **film), job("d", on=["big"])])
+    assert t.grants == [("d", "big", [])] and "too little free graphics memory" in t.why["c"]
+
+
 def test_projects_take_turns_and_the_one_that_waited_longest_for_a_turn_is_first():
     jobs = [job("a1", project="a"), job("a2", project="a", since=1), job("b1", project="b", since=2), job("c1", project="c", since=3)]
     t = turn(jobs, off=["big", "small"], used={"a": 50, "b": 10})
