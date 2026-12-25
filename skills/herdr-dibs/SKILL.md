@@ -247,7 +247,9 @@ dibs run --urgent "..." --kind node -- ./test.sh                # at once, when 
 
 1. Look up your job in `dibs status`, and ask with `dibs urgent ID` whom it would pass.
 2. Send those agents one message (in Claude Code: `SendMessage` to the name shown): which job, why it cannot wait, how long it
-   takes. A job without a known sender is from an older `dibs` or a timer; you cannot ask, so say that in the reason.
+   takes. Does the name end in `(started 17:16)`, then two sessions have that name: `ListAgents` shows which one began at that
+   time, and the `[ref]` to write behind the name. A job without a known sender is from an older `dibs` or a timer; you cannot
+   ask, so say that in the reason.
 3. They agree, or nobody has answered after 5 minutes: make it urgent, and write in the reason who agreed or did not answer.
    Somebody objects: settle it together. If you cannot, leave the job as it is and let the person decide.
 

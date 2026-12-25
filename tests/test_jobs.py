@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from conftest import DIBS, ROOT, SETTINGS, Farm
+from herdr_dibs.agent import agent
 from herdr_dibs.client import ceiling, gently
 
 
@@ -271,6 +272,24 @@ def test_the_name_of_the_agent(farm: Farm, tmp_path: Path):
         full = {**os.environ, **env, "CLAUDE_CODE_SESSION_ID": session}
         out = subprocess.run([sys.executable, "-c", code], env=full, cwd=ROOT, capture_output=True, text=True, check=True)
         assert out.stdout.strip() == name
+
+
+def test_two_agents_with_the_same_name_can_be_told_apart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    (tmp_path / "sessions").mkdir()
+    at = int(time.mktime((2026, 12, 25, 17, 16, 0, 0, 0, -1)))
+    over = subprocess.Popen(["true"])
+    over.wait()
+    for pid, session, name, started in ((os.getpid(), "old", "A game", at - 9000), (os.getppid(), "new", "A game", at),
+                                        (over.pid, "gone", "Slow", at - 9000), (1, "one", "Slow", at)):  # fmt: skip
+        text = json.dumps({"sessionId": session, "name": name, "startedAt": started * 1000})
+        (tmp_path / "sessions" / f"{pid}.json").write_text(text)
+    (tmp_path / "sessions" / "2.json").write_text("half a fi")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("DIBS_AGENT", raising=False)
+    for pid, session, name in ((os.getpid(), "old", "A game"), (os.getppid(), "new", "A game (started 17:16)"), (1, "one", "Slow")):
+        monkeypatch.setenv("CLAUDE_PID", str(pid))
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+        assert agent() == name
 
 
 def test_a_project_brings_its_own_kinds(farm: Farm, tmp_path: Path):
