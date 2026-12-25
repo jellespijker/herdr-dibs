@@ -104,6 +104,7 @@ address = "192.0.2.7"
 [kinds.browser]
 cores = 2                               # what a browser job is told it may use
 idle = 1                                # what new work mostly leaves unused: not counted
+vram = "0.8G"                           # graphics memory of a browser job that does not say --vram; 0.3G without this line
 
 [projects]
 sky-game = ["sky-game", "sky-game-*"]   # these folders take one turn together; * stands for anything
@@ -131,7 +132,11 @@ exit $code
 | `play` | a play test on a handheld | the whole handheld, while nobody plays on it |
 
 That is what the first jobs of a project count for. After its first run, a job with the same label counts for the cores and the
-memory that it really used, and new work for somewhat more than similar work used; never for more cores than it asks. So more jobs run at once, and a machine that is not used stays free for others.
+memory that it really used, and new work for somewhat more than similar work used; never for more cores than it asks. So more
+jobs run at once, and a machine that is not used stays free for others.
+
+Graphics memory is different: `dibs` sees how much of a card is free, but not what each job takes. A job counts for its `--vram`,
+or for the `vram` of its kind. A page with 3D pictures often takes 0.8 to 1.5 GB; when a card is full, pages lose their picture.
 
 A project changes these or adds its own in a committed `.herdr-dibs.toml`. The [skill](skills/herdr-dibs/SKILL.md) explains
 everything a script can use: the variables, the exit codes, devices, quiet and urgent work.
