@@ -138,6 +138,9 @@ dibs advice --json   # the same for a script
   then blames a page that is fine.
 - Put that time limit **inside** the job: `dibs run ... -- timeout 280 node test.mjs`. With `timeout 280 dibs run ...` the waiting
   counts too, and a test that stood in line is ended before it began. `--wait` says how long it may stand in line.
+- Make that limit fit the slowest machine, not the one where you tried it: the same calculation can take twice as long elsewhere, and
+  longer still when the machine is full. Three times the time on the fastest one is a fair limit. Exit code 124 after a long run
+  usually means "too slow here", not "broken". Better than a long limit: split a long test into parts, each with its own label.
 - Several browser tests at once: do not say `--on here` for them. A person's own computer often takes only one browser at a time,
   so they run one after the other there. With a script as above, `dibs` spreads them over the machines.
 - Graphics memory: a browser job counts for 0.3 GB, or what the person's settings say; a 3D page takes 0.8 to 1.5 GB. For large
