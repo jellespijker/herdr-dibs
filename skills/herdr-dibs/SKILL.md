@@ -97,6 +97,9 @@ code, as if nothing had happened; you do nothing, and you do not start the job a
 what changed since the last time. The job holds its place while it copies, so use it instead of an `rsync` of everything.
 
 - It takes your files as they are now, also what is not committed. `.git` stays out, and so does everything that git ignores.
+- **An `rsync` of your own sends everything that you do not exclude**, drafts and films too, and once more for every test. Look now
+  and then how much that is: `rsync -an --stats ... | grep "Total transferred"`. Ten tests that start together with 300 MB each keep
+  a wireless network busy for minutes, and all that time their places do nothing.
 - **Files that git ignores but the job needs**, such as `.env` or `.npmrc`: `dibs copy` names the ones it left out. Take them
   along with `--include .env`, or for the whole project in `.herdr-dibs.toml` (below). They go only into `$DIBS_DIR`, which is
   removed at the end. Take a file with a password along only if the job cannot do without it, and never print it.
