@@ -22,6 +22,7 @@ from .schedule import (
     Turn,
     candidates,
     counts,
+    fills,
     grows,
     impossible,
     rank,
@@ -44,6 +45,7 @@ TURN_EVERY = 1.0  # seconds; time passes, so the line is judged again also when 
 BACK_WITHIN = 600.0  # who comes back so soon after "no place in time" goes on with the time it has waited
 KEEP_HISTORY = 8_000_000  # bytes; past this the oldest quarter goes, so that it is not rewritten for every job
 WATCH_EVERY = 30.0  # seconds between two looks at what running jobs use
+SEEN_WELL = 60.0  # a shorter job may have ended before a look at the card said much
 STILL_CORES = 0.01  # a job that uses less than this between two looks does nothing
 STILL_AFTER = 600.0  # seconds without doing anything after which its agent hears of it
 EMPTY: dict = {"jobs": {}, "machines": {}, "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "waited": []}
@@ -190,6 +192,15 @@ class Store:
                     state["sizes"][work(r)] = [*state["sizes"].pop(work(r), []), r["used"]["mem"]][-3:]
         return state["sizes"]
 
+    def tops(self, state: dict) -> dict[str, list[float]]:
+        """The most graphics memory that the same work took, the last five times that it was seen on a card."""
+        if "tops" not in state:
+            state["tops"] = {}
+            for r in self.history(14):
+                if (r.get("used") or {}).get("vram") and work(r) and r["secs"] >= SEEN_WELL:
+                    state["tops"][work(r)] = [*state["tops"].pop(work(r), []), r["used"]["vram"]][-5:]
+        return state["tops"]
+
     def busy(self, state: dict) -> dict[str, list[float]]:
         """How many cores the same work used, the last five times, and under a key without a label the project's jobs of that kind."""
         if "busy" not in state:
@@ -281,7 +292,8 @@ def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int
             "waited": round(job["started"] - job["since"], 1), "pinned": len(job.get("on", [])) == 1,
             "cores": job.get("told", job["cores"]),
             "prep": job.get("prep", 0), "urgent": bool(job.get("urgent")), "agent": job.get("agent", ""),
-            "used": {"cores": round(used["cpu"] / used["secs"], 2), "mem": used["mem"]} if used else None,
+            "used": {"cores": round(used["cpu"] / used["secs"], 2), "mem": used["mem"],
+                     **({"vram": used["vram"]} if "vram" in used else {})} if used else None,
         })  # fmt: skip
         if what in ("ended", "failed") and work(job):
             times = store.times(state)
@@ -297,6 +309,11 @@ def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int
                 sizes[work(job)] = [*sizes.pop(work(job), []), used["mem"]][-3:]
                 for key in list(sizes)[:-KEEP_TIMES]:
                     del sizes[key]
+            if used and used.get("vram") and now - job["started"] >= SEEN_WELL:
+                tops = store.tops(state)
+                tops[work(job)] = [*tops.pop(work(job), []), used["vram"]][-5:]
+                for key in list(tops)[:-KEEP_TIMES]:
+                    del tops[key]
         if used and now - job["started"] >= 20:
             busy = store.busy(state)
             add_busy(busy, job, round(used["cpu"] / used["secs"], 2))
@@ -374,13 +391,15 @@ def note_probe(state: dict, results: dict, settings: Settings, now: float) -> No
                 continue
             if job["id"] in working:
                 job["at_work"] = now
-                cpu, mem = working[job["id"]]
+                cpu, mem, *card = working[job["id"]]  # an older client, or a machine without an nvidia card, says nothing of the card
                 old_used = job.get("used", {"cpu": 0, "mem": 0})
                 note_still(job, cpu, now)
                 since = max(1.0, secs - job.get("prep", 0))
                 # `cpu` is of the programs that live now. What a closed browser used is gone from it, so each rise is added up.
                 more = max(0.0, cpu - old_used.get("last", old_used["cpu"]))
                 job["used"] = {"cpu": round(old_used["cpu"] + more, 2), "mem": max(mem, old_used["mem"]), "secs": since, "last": cpu}
+                if card or "vram" in old_used:
+                    job["used"]["vram"] = max(*card, old_used.get("vram", 0.0), 0.0)
             elif "used" not in job:
                 job["prep"] = round(secs, 1)  # nothing of it runs there yet: it copies its files
         ours = sum(j["cores"] for j in state["jobs"].values()
@@ -526,6 +545,7 @@ class Connection:
             job["since"] = now - (waited or waited_before(state, job, now))
             job["uses"] = uses(job, self.store.busy(state))
             job["grows"] = grows(job, self.store.sizes(state).get(work(job), []), settings, state["machines"], state["off"])
+            job["fills"] = fills(job, self.store.tops(state).get(work(job), []), settings, state["machines"], state["off"])
             if place and (not place["machine"] or place["machine"] in settings.machines):
                 seen = state["machines"].get(place["machine"])
                 job |= running_part(job, place["machine"], place["devices"], settings, seen, now - message["ran"])

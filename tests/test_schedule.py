@@ -5,7 +5,7 @@ import tomllib
 import pytest
 
 from conftest import SETTINGS
-from herdr_dibs.schedule import counts, grows, impossible, running_part, schedule, uses
+from herdr_dibs.schedule import counts, fills, grows, impossible, running_part, schedule, uses
 from herdr_dibs.settings import Settings
 from herdr_dibs.view import cores_text
 
@@ -52,6 +52,27 @@ def test_graphics_memory_is_not_promised_twice():
     t = turn([first, second, job("c", **film), job("d", on=["big"])])
     assert t.grants == [("d", "big", [])] and "too little free graphics memory" in t.why["c"]
 
+
+
+def test_a_browser_counts_for_the_graphics_memory_it_took_before():
+    s = settings("[machines.one]\nssh = 'a'\n[kinds.browser]\nvram = 0.8")
+    room = {"one": seen(card={"busy": 5, "free": 2.0, "total": 2.0})}
+    small, new = job("n", "browser", fills=0.3), job("n", "browser")
+    there = [running(job(n, "browser"), "one", s) for n in "ab"]
+    assert "graphics memory" in turn([*there, new], s, room).why["n"] and not turn([*there, small], s, room).why.get("x")
+    assert turn([running(job("a", "browser", fills=0.3), "one", s), there[1], small], s, room).grants == [("n", "one", [])]
+    large = job("n", "browser", fills=1.4)
+    assert "graphics memory" in turn([there[0], large], s, room).why["n"]  # it also counts for more than its kind
+    own = running(job("n", "browser", fills=0.3, asked={"vram": 1.0}), "one", s)
+    assert own["vram"] == 1.0 and running(job("n", fills=0.3), "one", s)["vram"] == 0  # its own words stay; other kinds do not count
+
+
+def test_the_graphics_memory_to_count_needs_three_runs_and_a_large_card():
+    s, have = settings("[machines.one]\nssh = 'a'"), {"one": seen(card={"busy": 5, "free": 2, "total": 2.0})}
+    assert fills(job("n"), [0.2, 0.5], s, have, []) == 0
+    assert fills(job("n"), [0.2, 0.5, 0.3], s, have, []) == 0.6
+    assert fills(job("n"), [0.2, 1.5, 0.3], s, have, []) == 0  # else it might wait for ever
+    assert fills(job("n"), [0.2, 0.5, 0.3], s, {"one": seen(card=None)}, []) == 0
 
 def test_projects_take_turns_and_the_one_that_waited_longest_for_a_turn_is_first():
     jobs = [job("a1", project="a"), job("a2", project="a", since=1), job("b1", project="b", since=2), job("c1", project="c", since=3)]

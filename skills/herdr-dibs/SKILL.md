@@ -148,7 +148,8 @@ dibs advice --json   # the same for a script
   more likely. Better than a long limit: split a long test into parts, each with its own label.
 - Several browser tests at once: do not say `--on here` for them. A person's own computer often takes only one browser at a time,
   so they run one after the other there. With a script as above, `dibs` spreads them over the machines.
-- Graphics memory: a browser job counts for 0.3 GB, or what the person's settings say; a 3D page takes 0.8 to 1.5 GB. For large
+- Graphics memory: a new browser job counts for 0.3 GB, or what the person's settings say; after three runs with the same label it
+  counts for what it took, so keep your labels equal. A 3D page takes 0.8 to 1.5 GB. For large
   pictures or films say `--vram 2G`, so that the job starts only where that much is free now. A browser that loses its WebGL context probably found the card full.
 - ComfyUI keeps its models on the card after a batch. Let the script of an `ai` job release them at its end, also when it failed: if
   `/queue` has nothing running or waiting, `POST /free` with `{"unload_models": true, "free_memory": true}`. Never restart it.

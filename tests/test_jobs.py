@@ -126,8 +126,9 @@ def test_a_place_is_free_at_once_when_the_whole_tree_is_killed(farm: Farm, pause
                 os.kill(target, sig)
         time.sleep(pause)
     assert gone(left)
-    state = farm.until(lambda s: not s["running"])
-    assert state["failures"][0]["what"] == "killed"
+    end = farm.until(lambda s: not s["running"])["failures"][0]
+    # On a busy computer the request can end the work, and `dibs` report that, before the kill comes.
+    assert end["what"] == "killed" or (end["what"], end["code"]) == ("failed", 143)
 
 
 def test_inside_a_job_it_goes_straight_through(farm: Farm):

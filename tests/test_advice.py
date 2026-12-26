@@ -6,6 +6,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
 from conftest import DIBS, Farm
 from herdr_dibs import home
 from herdr_dibs.advice import advise, room, tip
@@ -63,6 +65,7 @@ def test_cores_and_waiting():
 def test_a_probe_with_jobs():
     text = "hostname h\ncores 4\ncpu 0 0 50 100\nmem_total 1048576\nmem_free 1048576\ndisk_free 1048576 2097152\n"
     assert parse_probe(text + "job 0123456789ab 12.5 2097152\n")["jobs"] == {"0123456789ab": [12.5, 2.0]}
+    assert parse_probe(text + "job 0123456789ab 12.5 2097152 512\n")["jobs"] == {"0123456789ab": [12.5, 2.0, 0.5]}
 
 
 def test_every_job_is_measured_by_itself(farm: Farm):
@@ -78,6 +81,18 @@ def test_every_job_is_measured_by_itself(farm: Farm):
     assert len(row) == 1 and '"used": {' in row[0] and "sleep" not in row[0]
 
 
+
+def test_the_most_graphics_memory_is_kept():
+    settings = Settings({"machines": {"one": {"ssh": "x", "cores": 4}}})
+    job = {"id": "0123456789ab", "status": "running", "machine": "one", "started": 1000.0, "cores": 1}
+    state = {"jobs": {job["id"]: job}, "machines": {}}
+    for at, card in ((1030, [0.2]), (1060, [1.3]), (1090, [0.1]), (1120, [])):  # the last look is by an older client
+        note_probe(state, {"one": {"hostname": "h", "cores": 4, "busy": 0.0, "jobs": {job["id"]: [at, 0.5, *card]}}}, settings, at)
+    assert job["used"]["vram"] == 1.3
+    del job["used"]
+    note_probe(state, {"one": {"hostname": "h", "cores": 4, "busy": 0.0, "jobs": {job["id"]: [5.0, 0.5]}}}, settings, 1150)
+    assert "vram" not in job["used"]
+
 def test_a_measurement_is_left_in_peace(farm: Farm):
     farm.start("run", "--kind", "time", "--on", "big", "--", "sleep", "30")
     farm.until(lambda s: s["running"])
@@ -90,19 +105,33 @@ def test_a_measurement_is_left_in_peace(farm: Farm):
     assert probes.read_text().count("me@big") == before
 
 
-def test_the_probe_sees_a_real_job():
+@pytest.mark.parametrize("card", ["a card", "no driver", "no tool"])
+def test_the_probe_sees_a_real_job(tmp_path: Path, card: str):
     from herdr_dibs.remote import PROBE
 
     env = {"DIBS_JOB": "0123456789ab", "PATH": "/usr/bin:/bin"}
-    busy = subprocess.Popen(["sh", "-c", "env -i sh -c 'while :; do :; done'; true"], env=env, start_new_session=True)
+    busy = subprocess.Popen(["sh", "-c", "env -i sh -c 'echo $$ > \"$0\"; while :; do :; done' \"$0\"; true", tmp_path / "pid"],
+                            env=env, start_new_session=True)  # fmt: skip
+    tool = tmp_path / "nvidia-smi"
+    if card == "a card":
+        tool.write_text(f"""#!/bin/sh
+case "$*" in
+*pmon*) printf '# gpu pid type fb command\\n# Idx # C/G MB name\\n 0 %s G 512 chrome\\n 0 1 G 99 other\\n' "$(cat {tmp_path}/pid)" ;;
+*) echo "7, 1024, 2048" ;; esac
+""")
+    else:
+        said = "echo 'NVIDIA-SMI has failed because of its driver.'; exit 9" if card == "no driver" else "exit 127"
+        tool.write_text(f"#!/bin/sh\n{said}\n")
+    tool.chmod(0o755)
     try:  # the work is done by a child that has lost its environment
         time.sleep(1)
-        found = parse_probe(subprocess.run(["sh", "-s"], input=PROBE, capture_output=True, text=True).stdout)["jobs"]
+        path = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+        found = parse_probe(subprocess.run(["sh", "-s"], input=PROBE, capture_output=True, text=True, env=path).stdout)["jobs"]
     finally:
         os.killpg(busy.pid, 9)
         busy.wait()
-    cpu, mem = found["0123456789ab"]
-    assert cpu > 0.3 and mem >= 0
+    cpu, mem, *more = found["0123456789ab"]
+    assert cpu > 0.3 and mem >= 0 and more == ([0.5] if card == "a card" else [])
 
 
 def test_copying_is_told_apart_from_working():

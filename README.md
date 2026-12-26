@@ -138,8 +138,9 @@ jobs run at once, and a machine that is not used stays free for others.
 On a computer with `by_request`, all jobs together use no more cores than `cores` minus `keep`, whatever they ask for, and each
 job has a limit on memory and on processes. This needs systemd.
 
-Graphics memory is different: `dibs` sees how much of a card is free, but not what each job takes. A job counts for its `--vram`,
-or for the `vram` of its kind. A page with 3D pictures often takes 0.8 to 1.5 GB; when a card is full, pages lose their picture.
+Graphics memory: new work counts for its `--vram`, or for the `vram` of its kind. On an nvidia card `dibs` sees what each job
+takes. After three runs with the same label a job counts for the most it took in its last five, and a fifth more, but never for
+less than its own `--vram`. A page with 3D pictures often takes 0.8 to 1.5 GB; when a card is full, pages lose their picture.
 
 A project changes these or adds its own in a committed `.herdr-dibs.toml`. The [skill](skills/herdr-dibs/SKILL.md) explains
 everything a script can use: the variables, the exit codes, devices, quiet and urgent work.

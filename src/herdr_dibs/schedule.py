@@ -20,6 +20,7 @@ TRIES = 2  # how often a job tries a machine that its script cannot reach
 AGAIN_AFTER = float(os.environ.get("DIBS_AGAIN_AFTER", 45))  # seconds between those; tests shorten it
 ALIKE, ALIKE_LEAST = 20, 5  # new work is judged by so many other labels of its project and kind, and not by fewer
 NEW_COUNTS = 1.5  # times what those used
+CARD_COUNTS = 1.2  # times the most graphics memory seen: a look every half minute misses the very top
 STICKY_FOR = 60.0  # how long a build waits for the machine with its earlier build
 
 
@@ -36,8 +37,8 @@ def requirements(job: dict, settings: Settings, machine: str = "") -> dict:
     """What the job needs, on this machine if one is given. The most specific word wins.
 
     `cores` is what it counts for; `told` is what the job hears that it may use; `size` is what a machine must have to take it.
-    `uses` and `grows` are the cores and the memory that the same work was seen to use: what was measured goes before what was
-    asked. More cores than asked never count, so that a job's own words stay the limit."""
+    `uses`, `grows` and `fills` are the cores, the memory and the graphics memory that the same work was seen to use: what was
+    measured goes before what was asked. More cores than asked never count, so that a job's own words stay the limit."""
     base, kind = job["base"], job["kind"]
     req = {**DEFAULTS, **KINDS.get(base, {}), **settings.kinds.get(base, {}), **job.get("file", {})}
     if kind != base:
@@ -53,6 +54,8 @@ def requirements(job: dict, settings: Settings, machine: str = "") -> dict:
     if req["cores"] != "all" and not req["alone"] and job.get("uses"):
         req["cores"] = min(req["cores"], job["uses"])
     req["mem"] = max(req["mem"], job.get("grows", 0.0))
+    if req["vram"] and job.get("fills"):
+        req["vram"] = max(job["fills"], job.get("asked", {}).get("vram", 0.0))
     return req
 
 
@@ -76,6 +79,14 @@ def grows(job: dict, sizes: list[float], settings: Settings, measured: dict[str,
     seen = max(sizes, default=0.0)
     have = [settings.machines[n].get("mem") or (measured.get(n) or {}).get("mem_total", 0.0) for n in candidates(job, settings, off)]
     return seen if seen and max(have, default=0.0) >= 2 * seen else 0.0
+
+
+def fills(job: dict, tops: list[float], settings: Settings, measured: dict[str, dict], off: list[str]) -> float:
+    """The graphics memory to count for a job by the most that its last runs took, or 0 when too little is known. As with
+    memory, only when some machine it may use has a card twice that large."""
+    seen = math.ceil(round(max(tops, default=0.0) * CARD_COUNTS * 10, 3)) / 10 if len(tops) >= KNOWN else 0.0
+    have = [((measured.get(n) or {}).get("card") or {}).get("total", 0.0) for n in candidates(job, settings, off)]
+    return seen if max(have, default=0.0) >= 2 * seen else 0.0
 
 
 def still_grows(j: dict) -> float:
