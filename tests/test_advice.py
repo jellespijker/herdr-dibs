@@ -11,7 +11,7 @@ import pytest
 from conftest import DIBS, Farm
 from herdr_dibs import home
 from herdr_dibs.advice import advise, room, tip
-from herdr_dibs.client import cut_off
+from herdr_dibs.client import INSIDE, cut_off, limit_of, too_tight
 from herdr_dibs.home import does_nothing, note_probe
 from herdr_dibs.remote import PROBE, parse_probe
 from herdr_dibs.settings import Settings
@@ -294,6 +294,31 @@ def test_a_job_hears_its_time_limit_and_what_a_cut_off_means(farm: Farm):
     assert r.returncode == 124 and "DIBS_LIMIT" in r.stderr and "hung" not in r.stderr
     assert "takes 1:40 at most, so it probably hung" in cut_off(1500, 100) and "hung" not in cut_off(1500, 700)
 
+
+
+def test_a_limit_is_read_from_the_command():
+    assert [limit_of(w.split()) for w in ("115 x", "-k 5 2m x", "--signal=KILL -v 1.5h x", "0 x", "x", "")] == [115, 120, 5400, 0, 0, 0]
+    assert "1:40 in this job is tight: the same work took up to 1:20" in too_tight(["sh", "-c", "cd a; timeout 100 node x"], 80)
+    fine = (("timeout 200 node x", 80), ("timeout 100 node x", 0), ("timeout 9 a; timeout 200 b", 80), ("node timeout.mjs", 80))
+    for command, usual in fine:
+        assert not too_tight(["sh", "-c", command], usual)
+    assert not too_tight(["sh", "-c", INSIDE + " node x"], 80)
+
+
+def with_limit(farm: Farm, limit: str, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["timeout", limit, "sh", "-c", '"$@"; exit $?', "sh", *DIBS, "run", *args], env=farm.env, cwd=farm.tmp,
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL)  # fmt: skip
+
+
+@pytest.mark.skipif(not Path("/proc/uptime").exists(), reason="only Linux tells what stands around us")
+def test_a_limit_around_dibs_is_named_and_does_not_end_a_job_in_line(farm: Farm):
+    r = with_limit(farm, "6", "--on", "big", "--", "sleep", "30")
+    assert r.returncode == 124 and "`timeout` of 0:06 stands around" in r.stderr and "it is no result" in r.stderr
+    farm.start("run", "--on", "small", "--", "sleep", "60")
+    farm.until(lambda s: s["running"])
+    r = with_limit(farm, "14", "--on", "small", "--label", "late", "--", "echo", "ran")
+    assert (r.returncode, r.stdout) == (76, "") and "nothing ran" in r.stderr  # it left the line by itself, just before
+    assert "stands around" not in with_limit(farm, "20m", "--on", "big", "--", "true").stderr
 
 def test_the_time_limit_reaches_the_other_machine(farm: Farm):
     run = ("run", "--project", "game", "--on", "big", "--label", "far", "--", "sh", "-c")

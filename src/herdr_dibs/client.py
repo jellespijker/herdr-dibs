@@ -30,6 +30,8 @@ PATIENCE = float(os.environ.get("DIBS_PATIENCE", 120))  # seconds a new job wait
 SEEN_LATELY = 900.0
 OFFLINE_JOBS = 2  # so many at once from this computer without a place
 UNREACHED = 255  # what ssh says when it loses its machine
+SHORT = 900.0  # seconds; a longer limit around `dibs` is for a whole row of tests, and nothing to complain about
+INSIDE = 'timeout "${DIBS_LIMIT:-1500}"'
 
 
 REFUSED = re.compile("reset by|closed by|kex_exchange|Permission denied|Broken pipe")
@@ -53,6 +55,45 @@ def say(text: str) -> None:
 
 def own_program() -> list[str]:
     return [sys.executable, os.path.realpath(sys.argv[0])]
+
+
+def limit_of(words: list[str]) -> float:
+    """The seconds that a `timeout` command gives, or 0."""
+    rest = iter(words)
+    for word in rest:
+        if word in ("-k", "-s", "--kill-after", "--signal"):
+            next(rest, None)
+        elif not word.startswith("-"):
+            found = re.fullmatch(r"(\d+(?:\.\d+)?)([smhd]?)", word)
+            return float(found[1]) * {"m": 60, "h": 3600, "d": 86400}.get(found[2], 1) if found else 0.0
+    return 0.0
+
+
+def limit_around(pid: int) -> tuple[float, float]:
+    """A `timeout` that stands before `dibs run`, or before the script it is in: its seconds, and when it ends us. (0, 0): none
+    found; only Linux tells."""
+    try:
+        for _ in range(8):
+            words = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0")
+            stat = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            if os.path.basename(words[0]) == "timeout" and (limit := limit_of(words[1:])):
+                ran = float(Path("/proc/uptime").read_text().split()[0]) - int(stat[19]) / os.sysconf("SC_CLK_TCK")
+                return limit, time.time() + limit - ran
+            pid = int(stat[1])
+            if pid <= 1:
+                break
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0.0, 0.0
+
+
+def too_tight(command: list[str], usual: float) -> str:
+    """What to say about a fixed limit in the command itself, by how long the same work takes at most."""
+    limits = [limit_of(m[1].split()) for m in re.finditer(r"\btimeout\s+((?:-\S+\s+)*\d\S*)", " ".join(command))]
+    most = max(limits, default=0.0)
+    if not usual or not 0 < most < 2 * usual:
+        return ""
+    return f"the `timeout` of {clock(most)} in this job is tight: the same work took up to {clock(usual)}. {INSIDE} fits by itself"
 
 
 class Home:
@@ -255,6 +296,22 @@ class Run:
         self.until = self.arrived + self.job.get("asked", {}).get("wait", 900.0)  # the home tells the real one
         self.over = self.entered = False
         self.trouble = ""
+        self.around, self.ends = limit_around(os.getppid())
+        if self.around:
+            self.heed_limit()
+
+    def heed_limit(self) -> None:
+        """It counts the waiting too. Whoever is still in line just before it ends leaves by itself: then the waiting is not
+        lost, and nobody takes it for a test that went wrong."""
+        asked, left = self.job.setdefault("asked", {}), self.ends - self.arrived - 3
+        if left < asked.get("wait", SHORT):
+            asked["wait"] = max(10.0, left)
+            self.until = self.arrived + asked["wait"]
+        if self.around < SHORT:
+            say(f"a `timeout` of {clock(self.around)} stands around `dibs`: it also counts the waiting, and ends a test half-way. "
+                "Take it away and start this in the background; Claude Code also moves a long command there by itself, "
+                "and does not end it. "
+                f"A limit belongs inside the job: {INSIDE}")  # fmt: skip
 
     # Without a home.
 
@@ -365,6 +422,8 @@ class Run:
             say(f"starts on {' and '.join(x for x in [place['machine'], *place['devices']] if x)}")
         if place.get("tip"):
             say(place["tip"])
+        if tight := too_tight(self.command, (place.get("limit") or [0, 0])[1]):
+            say(tight)
         self.set_guard()
         self.start({
             "DIBS_JOB": self.job["id"], "DIBS_MACHINE": place["machine"], "DIBS_HOST": place["ssh"],
@@ -425,6 +484,9 @@ class Run:
                 self.home.send(op="probed", results=value)
             elif kind == "signal":
                 self.asked_to_stop = value
+                if self.around and time.time() > self.ends - 2:
+                    ran = time.time() - self.began if self.child else 0.0
+                    say(f"the `timeout` of {clock(self.around)} around `dibs` ended this, after {clock(ran)} of work: it is no result")
                 if not self.child:
                     return self.done(128 + value, "gave up")
                 self.stop()
@@ -508,6 +570,9 @@ class Run:
             return event["code"]
         elif ev == "full":
             say(event["text"])
+            if self.around and time.time() > self.ends - 6:
+                say("it stopped waiting because of the `timeout` around it; nothing ran. Start it again within 10 minutes with the "
+                    "same --label, without that `timeout`, and it goes on with the time it has waited")  # fmt: skip
             if self.gave_75:
                 return EXIT_UNREACHABLE
             return event["code"] if self.full_code is None else self.full_code

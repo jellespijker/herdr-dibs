@@ -17,8 +17,16 @@ as they are. Use single quotes: `$DIBS_CORES` and the other variables exist only
 its own place (it contains `dibs run`), just run the script.
 
 **Start it in the background** (in Claude Code: `run_in_background`) when it can take more than a minute or so, waiting included.
-A command in the foreground is often ended after two minutes. Do not put `timeout 115` before it to stay under that: the test is
-then ended half-way, and its minutes on the machine are lost.
+A command in the foreground that takes too long is moved to the background by Claude Code: it runs on, and you hear when it is
+over. Other tools may end it. In both cases a `timeout` of your own around it does harm and helps nothing.
+
+**Time limits**, in this order:
+
+1. Never `timeout 115 dibs run ...`, nor `timeout 595 test/remote.sh ...` around a script that uses `dibs`. It counts the waiting
+   too, and ends a test half-way: its minutes on the machine are lost.
+2. Inside the job, let `dibs` choose: `timeout "${DIBS_LIMIT:-1500}" node test.mjs`. Not a number of your own, such as `timeout 280`.
+3. Exit code 124 is **no result**: do not repair the test or the program because of it, and do not run it again in the same way. Read
+   what `dibs` says about it: it hung (look at its last output), or it needs more time (split it, a `--label` for each part).
 
 ## Which kind
 
@@ -139,10 +147,10 @@ dibs advice --json   # the same for a script
 - Does the page play video? Add `--disable-accelerated-video-decode`. `--ignore-gpu-blocklist` also switches on the video decoder of
   the graphics chip, which Chrome leaves off for a visitor on Linux. On some chips it fails (`PIPELINE_ERROR_DECODE`), and the test
   then blames a page that is fine.
-- Put that time limit **inside** the job: `dibs run ... -- timeout 280 node test.mjs`. With `timeout 280 dibs run ...` the waiting
-  counts too, and a test that stood in line is ended before it began. `--wait` says how long it may stand in line.
-- Let `dibs` choose that limit: `timeout "${DIBS_LIMIT:-1500}" node test.mjs`, inside the job (in single quotes, or in your script).
-  It is four times the longest of the last runs with that label, at least 15 minutes, and more after a run that was cut off. Your own
+- That time limit goes **inside** the job, in single quotes or in your script: `timeout "${DIBS_LIMIT:-1500}" node test.mjs`.
+  `--wait` says how long it may stand in line. A script with a limit of its own keeps it as the first choice:
+  `timeout "${MY_LIMIT:-${DIBS_LIMIT:-1500}}"`.
+- `$DIBS_LIMIT` is four times the longest of the last runs with that label, at least 15 minutes, and more after a run that was cut off. Your own
   number (here 1500) counts only while the work is new; make it fit the slowest machine, about three times the time on the fastest.
   `dibs` never ends the job itself. Exit code 124 is no result: it means "too little time" or "it hung", and `dibs` says which is
   more likely. Better than a long limit: split a long test into parts, each with its own label.

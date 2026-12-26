@@ -6,6 +6,8 @@ Jobs carry a time limit of their own, mostly one number for all work of a projec
 
 The job applies it (`timeout "${DIBS_LIMIT:-1500}"`), never `dibs`: a long job is not ended by itself, because only its agent knows whether it still does something useful.
 
+Agents often put a `timeout` around `dibs run` instead, to stay under the limit of their own shell tool: 118 times on one day. It counts the waiting too, and ends work half-way. `dibs` looks for such a `timeout` above itself, names it at once, and leaves the line just before it ends, so that the waiting is not lost. It also says when a fixed number inside the job is less than twice what the same work took. It changes neither.
+
 ## Considered
 
 - **`dibs` ends the job**: it would work without a change in any script, but takes a decision that belongs to the agent.
