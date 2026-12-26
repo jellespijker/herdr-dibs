@@ -48,6 +48,7 @@ that, and `dibs copy` brings the files. `dibs` itself logs in there only to meas
 | `$DIBS_HOST` | the ssh name; **empty when it is this computer**: then run without ssh |
 | `$DIBS_MACHINE` | the machine's name, for `--on` or a message |
 | `$DIBS_CORES` | how much may run at the same time: `make -j`, workers, browser pages |
+| `$DIBS_LIMIT` | a time limit in seconds that fits this work on this machine; empty while `dibs` does not know the work |
 | `$DIBS_DIR` | a folder of this job alone, relative to the home folder there |
 | `$DIBS_JOB` | the job; pass it on in the ssh command, or `dibs` cannot end the job there or measure it |
 | `$DIBS_DEVICE`, `$DIBS_DEVICE_ADDRESS` | the device you got |
@@ -140,9 +141,11 @@ dibs advice --json   # the same for a script
   then blames a page that is fine.
 - Put that time limit **inside** the job: `dibs run ... -- timeout 280 node test.mjs`. With `timeout 280 dibs run ...` the waiting
   counts too, and a test that stood in line is ended before it began. `--wait` says how long it may stand in line.
-- Make that limit fit the slowest machine, not the one where you tried it: the same calculation can take twice as long elsewhere, and
-  longer still when the machine is full. Three times the time on the fastest one is a fair limit. Exit code 124 after a long run
-  usually means "too slow here", not "broken". Better than a long limit: split a long test into parts, each with its own label.
+- Let `dibs` choose that limit: `timeout "${DIBS_LIMIT:-1500}" node test.mjs`, inside the job (in single quotes, or in your script).
+  It is four times the longest of the last runs with that label, at least 15 minutes, and more after a run that was cut off. Your own
+  number (here 1500) counts only while the work is new; make it fit the slowest machine, about three times the time on the fastest.
+  `dibs` never ends the job itself. Exit code 124 is no result: it means "too little time" or "it hung", and `dibs` says which is
+  more likely. Better than a long limit: split a long test into parts, each with its own label.
 - Several browser tests at once: do not say `--on here` for them. A person's own computer often takes only one browser at a time,
   so they run one after the other there. With a script as above, `dibs` spreads them over the machines.
 - Graphics memory: a browser job counts for 0.3 GB, or what the person's settings say; a 3D page takes 0.8 to 1.5 GB. For large

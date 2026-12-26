@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from . import PROTOCOL, TROUBLE, __version__
-from .advice import advise, tip
+from .advice import advise, room, tip
 from .model import EXIT_FULL, EXIT_USAGE, GRACE, KINDS, NO_NAMES, DibsError, clock
 from .schedule import (
     AGAIN_AFTER,
@@ -199,6 +199,16 @@ class Store:
                     add_busy(state["busy"], r, r["used"]["cores"])
         return state["busy"]
 
+    def runs(self, state: dict) -> dict[str, list[list]]:
+        """Where and how long the same work ran, the last eight times that it came to its end or was cut off by a limit of its own."""
+        if "runs" not in state:
+            state["runs"] = {}
+            for r in self.history(14):
+                if r["what"] in ("ended", "failed") and r["machine"] and work(r):
+                    add_run(state["runs"], r, r["secs"] - (r.get("prep") or 0), r["code"])
+            state["runs"] = dict(list(state["runs"].items())[-KEEP_TIMES:])
+        return state["runs"]
+
     def is_alive(self, session: str) -> bool:
         try:
             with open(self.folder / "alive" / session) as f:
@@ -213,6 +223,10 @@ class Store:
 def add_busy(busy: dict[str, list[float]], job: dict, cores: float) -> None:
     for key in {work(job), f"{job['project']}\t{job['kind']}"} - {""}:
         busy[key] = [*busy.pop(key, []), cores][-5:]
+
+
+def add_run(runs: dict[str, list[list]], job: dict, secs: float, code: int) -> None:
+    runs[work(job)] = [*runs.pop(work(job), []), [job["machine"], max(round(secs, 1), 0.1), code]][-8:]
 
 
 def event(state: dict, job: dict, what: str, now: float, code: int | None = None) -> None:
@@ -274,6 +288,10 @@ def leave(store: Store, state: dict, job: dict, what: str, now: float, code: int
             times[work(job)] = [*times.pop(work(job), []), round(now - job["started"], 1)][-5:]  # the latest at the end
             for key in list(times)[:-KEEP_TIMES]:
                 del times[key]
+            runs = store.runs(state)
+            add_run(runs, job, now - job["started"] - (job.get("prep") or 0), code)
+            for key in list(runs)[:-KEEP_TIMES]:
+                del runs[key]
             if used:
                 sizes = store.sizes(state)
                 sizes[work(job)] = [*sizes.pop(work(job), []), used["mem"]][-3:]
@@ -653,6 +671,7 @@ class Connection:
         self.send(
             tip=self.tip(state, job, told) if name and not job["alone"] else "",
             ev="place", machine=name, ssh=ssh_name(settings, state, name, job["from"]) if name else "",
+            limit=room(self.store.runs(state).get(work(job), []), name) if name and work(job) else (0, 0),
             cores=told, sweeps=sweeps, devices=job["devices"], until=job.get("until"),
             gently=bool(name and settings.machines[name]["by_request"]), mem=job.get("mem", 0),
             share=[settings.machines[name][k] for k in ("cores", "keep")] if name else None,

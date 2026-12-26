@@ -24,7 +24,7 @@ QUIET = 20.0  # seconds without a sign of life (one comes every 5) after which t
 START_FOR = min(60.0, PATIENCE)  # seconds to keep trying when nothing runs there yet: another machine may do
 GIVE_UP = 600.0  # seconds to keep trying when the home is there, so that only this machine is away
 AWAY = 12 * 3600.0  # seconds to keep trying when the home is away as well: then it is our own network
-PASSED_ON = ("DIBS_JOB", "DIBS_MACHINE", "DIBS_CORES", "DIBS_DIR", "DIBS_DEVICE", "DIBS_DEVICE_ADDRESS")
+PASSED_ON = ("DIBS_JOB", "DIBS_MACHINE", "DIBS_CORES", "DIBS_LIMIT", "DIBS_DIR", "DIBS_DEVICE", "DIBS_DEVICE_ADDRESS")
 NETWORK = {10, 12, 30, 35, 255}  # what rsync says when the connection fails
 
 # $1: the folder of the job, $2: this run, $3: the size of the script, which arrives on stdin. Doing it twice starts it once.

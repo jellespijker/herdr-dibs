@@ -14,6 +14,10 @@ SAMPLES = 5  # measured jobs before an amount is suggested
 SLOWER = 1.25  # a smaller difference is not worth a suggestion
 UNEVEN = 3.0  # the longest time over the shortest, of one label on one machine
 SHORT = 3.0  # seconds; such jobs measure the copying, not the machine
+ROOM = 4.0  # times the longest run: a full machine and a slower day fit in
+ELSEWHERE = 2.0  # how much slower a machine may be where the work never ran yet
+LEAST, MOST = 900.0, 3600.0  # seconds; a limit for work that takes a moment, and for work that never came to its end
+CUT_OFF = 124  # the exit code of `timeout`
 
 
 def tip(told: float, same: list[float], alike: list[float], waits: bool = False) -> str:
@@ -28,6 +32,20 @@ def tip(told: float, same: list[float], alike: list[float], waits: bool = False)
         text = f"asks for {told:g} core{'s' * (told != 1)}, but it used {median(same):.1f} lately and slows others"
         return f"{text}: ask for --cores {math.ceil(median(same))}"
     return ""
+
+
+def room(runs: list[tuple[str, float, int]], machine: str) -> tuple[float, float]:
+    """A time limit for a job there, and the longest that the same work took; 0 where nothing is known. `runs`: machine, seconds
+    of work and exit code, the oldest first; only runs that came to their end, good or bad, or were cut off by a time limit of
+    their own. Work that was cut off since then needs more than that limit: twice as much, but not for ever, it may hang."""
+    good = [(m, secs) for m, secs, code in runs if code != CUT_OFF]
+    since = max((n for n, r in enumerate(runs) if r[2] != CUT_OFF), default=-1)
+    cut = max((secs for _, secs, _ in runs[since + 1:]), default=0.0)
+    usual = max((s for _, s in good), default=0.0) * (1.0 if any(m == machine for m, _ in good) else ELSEWHERE)
+    if not usual:
+        return (min(max(2 * cut, LEAST), MOST) if cut else 0.0), 0.0
+    enough = max(ROOM * usual, LEAST)
+    return max(enough, min(2 * cut, 3 * enough, MOST)), usual
 
 
 def by_work(rows: list[dict]) -> dict[tuple, dict[str, list[float]]]:
@@ -122,7 +140,8 @@ def without_card(rows: list[dict]) -> list[str]:
     where = ", ".join(names[:4]) + (f" and {len(names) - 4} more" if len(names) > 4 else "")
     least = min(r["used"]["cores"] for r in much)
     text = f"{len(much)} browser job{'s' * (len(much) != 1)} used {least:.0f} cores or more ({where})"
-    return [f"{text}: the browser probably draws without the graphics card; start it with --use-angle=gl --enable-gpu"]
+    option = "--use-angle=gl-egl --enable-gpu --ignore-gpu-blocklist"
+    return [f"{text}: the browser probably draws without the graphics card; start it with {option}"]
 
 
 def slow_starts(rows: list[dict]) -> list[str]:

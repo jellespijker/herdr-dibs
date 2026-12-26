@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import math
 import os
 import queue
 import random
@@ -18,6 +19,7 @@ import time
 from pathlib import Path
 
 from . import PROTOCOL, TROUBLE
+from .advice import CUT_OFF, ROOM
 from .model import EXIT_FULL, EXIT_NO_HOME, EXIT_UNREACHABLE, GRACE, DibsError, clock
 from .remote import JOB_DIR, aside, clean_env, measure, patiently, probe, ssh_command, sweep, tidy
 from .settings import home_name, remember_devices, state_dir
@@ -368,6 +370,7 @@ class Run:
             "DIBS_JOB": self.job["id"], "DIBS_MACHINE": place["machine"], "DIBS_HOST": place["ssh"],
             "DIBS_CORES": str(place["cores"]), "DIBS_DEVICE": " ".join(place["devices"]),
             "DIBS_DEVICE_ADDRESS": " ".join(place["addresses"]), "DIBS_DIR": f"{JOB_DIR}/{self.job['id']}",
+            "DIBS_LIMIT": str(math.ceil(limit)) if (limit := (place.get("limit") or [0])[0]) else "",
         })  # fmt: skip
 
     def stop(self) -> None:
@@ -438,6 +441,8 @@ class Run:
                     return self.done(128 + self.asked_to_stop, "killed")
                 if value == 137 and self.most:
                     say(f"the job was killed. If nobody did that, it went over {self.most:.1f} GB of memory, the most for one job here")
+                if value == CUT_OFF:
+                    say(cut_off(time.time() - self.began, (self.place.get("limit") or [0, 0])[1]))
                 return self.done(value, "")
             elif kind == "home":
                 code = self.heed(value)
@@ -530,6 +535,15 @@ class Run:
                                env=clean_env(), start_new_session=True)  # fmt: skip
         self.dismiss_guard()  # only now: until the home knows it, we can still be killed
         return code
+
+
+def cut_off(ran: float, usual: float) -> str:
+    """For a job that a time limit of its own ended. Its agent sees only a number, and mostly runs it again the same way."""
+    text = f"exit code 124 after {clock(ran)}: a time limit in the job itself ended it, so this is no result"
+    if usual and ran >= ROOM * usual:
+        return f"{text}. The same work takes {clock(usual)} at most, so it probably hung: read its last output before you run it again"
+    more = 'timeout "${DIBS_LIMIT:-1500}" in your script gives it more time when you run it again'
+    return f"{text}. Split it into parts with a --label each, or: {more}"
 
 
 def finish(news: dict) -> int:

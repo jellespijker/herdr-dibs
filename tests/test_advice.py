@@ -8,7 +8,8 @@ from pathlib import Path
 
 from conftest import Farm
 from herdr_dibs import home
-from herdr_dibs.advice import advise, tip
+from herdr_dibs.advice import advise, room, tip
+from herdr_dibs.client import cut_off
 from herdr_dibs.home import does_nothing, note_probe
 from herdr_dibs.remote import PROBE, parse_probe
 from herdr_dibs.settings import Settings
@@ -233,3 +234,45 @@ def test_a_chip_inside_the_processor_borrows_memory(tmp_path: Path):
     (chip / "mem_info_gtt_total").unlink()
     (chip / "mem_info_gtt_used").unlink()
     assert (free()["free"], free()["total"]) == (0.5, 2)
+
+
+def test_a_time_limit_follows_what_the_work_took():
+    assert room([], "big") == (0.0, 0.0)  # new work: the script's own number counts
+    assert room([("big", 20, 0)], "big") == (900, 20)
+    assert room([("big", 400, 0), ("big", 300, 1)], "big") == (1600, 400)
+    assert room([("big", 400, 0)], "small") == (3200, 800)  # never ran there, which may be slower
+    assert room([("big", 400, 0), ("small", 700, 0)], "small") == (2800, 700)
+
+
+def test_work_that_was_cut_off_gets_more_time_but_not_for_ever():
+    assert room([("big", 1500, 124)], "big") == (3000, 0)
+    assert room([("big", 3000, 124)], "big") == (3600, 0)
+    assert room([("big", 400, 0), ("big", 1500, 124)], "big") == (3000, 400)
+    assert room([("big", 20, 0), ("big", 3000, 124)], "big") == (2700, 20)  # it takes a moment: probably it hangs
+    assert room([("big", 1500, 124), ("big", 500, 0)], "big") == (2000, 500)  # over since it came to its end
+
+
+def test_a_job_hears_its_time_limit_and_what_a_cut_off_means(farm: Farm):
+    run = ("run", "--project", "game", "--kind", "node", "--on", "big", "--label", "rules", "--", "sh", "-c")
+    assert farm.dibs(*run, 'echo "[$DIBS_LIMIT]"').stdout.strip() == "[]"
+    assert farm.dibs(*run, 'echo "[$DIBS_LIMIT]"').stdout.strip() == "[900]"
+    r = farm.dibs(*run, "exit 124")
+    assert r.returncode == 124 and "this is no result" in r.stderr
+    r = farm.dibs("run", "--project", "game", "--on", "big", "--label", "new", "--", "sh", "-c", "exit 124")
+    assert r.returncode == 124 and "DIBS_LIMIT" in r.stderr and "hung" not in r.stderr
+    assert "takes 1:40 at most, so it probably hung" in cut_off(1500, 100) and "hung" not in cut_off(1500, 700)
+
+
+def test_the_time_limit_reaches_the_other_machine(farm: Farm):
+    run = ("run", "--project", "game", "--on", "big", "--label", "far", "--", "sh", "-c")
+    farm.dibs(*run, "true")
+    assert "[900]" in farm.dibs(*run, "dibs there 'echo \"[$DIBS_LIMIT]\"'").stdout
+
+
+def test_past_runs_are_read_from_the_history_once(tmp_path: Path):
+    store = home.Store(tmp_path)
+    past = {"at": time.time(), "project": "game", "kind": "node", "label": "rules", "machine": "big"}
+    store.remember(past | {"what": "ended", "code": 0, "secs": 500, "prep": 100})
+    store.remember(past | {"what": "killed", "code": 137, "secs": 900, "prep": 0})  # says nothing about the work
+    state: dict = {}
+    assert list(store.runs(state).values()) == [[["big", 400, 0]]] and "runs" in state
