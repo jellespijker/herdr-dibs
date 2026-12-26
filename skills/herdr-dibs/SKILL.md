@@ -133,6 +133,8 @@ dibs advice --json   # the same for a script
   says `SwiftShader` or `llvmpipe`: `gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)`.
   Where a machine has two graphics chips, `gl-egl` may take the small one; for the NVIDIA card add
   `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json`. Give each test a time limit of its own.
+  This also counts for a script that you write for one occasion. A copying script that corrects the option in `test/*.mjs` misses
+  the ones in a folder below it. A browser job that uses 3 cores or more in `dibs status` is probably drawing on the processor.
 - Does the page play video? Add `--disable-accelerated-video-decode`. `--ignore-gpu-blocklist` also switches on the video decoder of
   the graphics chip, which Chrome leaves off for a visitor on Linux. On some chips it fails (`PIPELINE_ERROR_DECODE`), and the test
   then blames a page that is fine.
