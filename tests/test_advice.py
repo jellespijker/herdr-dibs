@@ -350,3 +350,21 @@ def test_a_waiting_job_hears_what_its_work_takes_by_now(tmp_path: Path, monkeypa
              "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "seen": {"s": time.time()}}  # fmt: skip
     home.give_turns(store, state, settings, time.time())
     assert job["fills"] == 1.4
+
+
+def test_a_disk_that_hardly_works_does_not_hold_up_a_machine():
+    settings = Settings({"machines": {"one": {"ssh": "x", "cores": 4}}})
+    look = {"cores": 4, "busy": 0.1, "mem_total": 8, "mem_free": 7, "disk_free": 50, "card": None}
+    for later, worked, counts in ((10, 1600, 16), (10, 10000, 40), (600, 1600, 40), (10, None, 40)):
+        state = {"machines": {}, "jobs": {}}
+        note_probe(state, {"one": {**look, "stall": {"disk": 40.0, "mem": 0.0}, "disk_work": 5000}}, settings, 100.0)
+        assert state["machines"]["one"]["stall"]["disk"] == 40  # one look alone says nothing of the disk's work
+        more = {} if worked is None else {"disk_work": 5000 + worked}
+        note_probe(state, {"one": {**look, "stall": {"disk": 40.0, "mem": 0.0}, **more}}, settings, 100.0 + later)
+        assert state["machines"]["one"]["stall"]["disk"] == counts
+
+
+@pytest.mark.skipif(not list(Path("/sys/block").glob("*/device")), reason="no disk to look at")
+def test_a_look_tells_how_long_the_disks_have_worked():
+    text = subprocess.run(["sh", "-c", PROBE], capture_output=True, text=True).stdout
+    assert parse_probe(text)["disk_work"] > 0

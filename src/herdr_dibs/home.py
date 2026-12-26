@@ -46,6 +46,7 @@ BACK_WITHIN = 600.0  # who comes back so soon after "no place in time" goes on w
 KEEP_HISTORY = 8_000_000  # bytes; past this the oldest quarter goes, so that it is not rewritten for every job
 WATCH_EVERY = 30.0  # seconds between two looks at what running jobs use
 SEEN_WELL = 60.0  # a shorter job may have ended before a look at the card said much
+SEEN_JUST = 120.0  # seconds; what a disk did since an older look says little about now
 STILL_CORES = 0.01  # a job that uses less than this between two looks does nothing
 STILL_AFTER = 600.0  # seconds without doing anything after which its agent hears of it
 EMPTY: dict = {"jobs": {}, "machines": {}, "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "waited": []}
@@ -385,6 +386,10 @@ def note_probe(state: dict, results: dict, settings: Settings, now: float) -> No
         if seen.get("moved") and old.get("moved") and now - old["at"] >= 1:  # MB a second, in and out
             rates = [(b - a) / 1e6 / (now - old["at"]) for a, b in zip(old["moved"], seen["moved"], strict=True)]
             seen["net"] = [round(max(0.0, r), 1) for r in rates]
+        if seen.get("stall") and None not in (seen.get("disk_work"), old.get("disk_work")) and 1 <= now - old["at"] <= SEEN_JUST:
+            # On a quiet machine one program that saves small bits all the time counts as a standstill, with a disk that can do more.
+            worked = max(0.0, (seen["disk_work"] - old["disk_work"]) / 10 / (now - old["at"]))
+            seen["stall"]["disk"] = round(min(seen["stall"]["disk"], worked), 2)
         working = seen.pop("jobs", None)  # None: an older client, which does not look at jobs
         for job in state["jobs"].values() if working is not None else ():
             secs = now - (job["started"] or now)

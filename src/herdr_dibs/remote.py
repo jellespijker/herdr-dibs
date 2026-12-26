@@ -24,6 +24,10 @@ awk '/^MemTotal/{print "mem_total", $2} /^MemAvailable/{print "mem_free", $2}' /
 echo "disk_free $(df -Pk "$HOME" | awk 'NR==2{print $4, $2}')"
 sed 's/:/ /' /proc/net/dev | awk 'NR > 2 && $1 !~ /^(lo|docker|veth|br-|virbr|tailscale|tun|wg)/ {r += $2; t += $10}
   END {printf "net %.0f %.0f\n", r, t}'
+# The milliseconds that the real disks have worked since the start.
+for d in /sys/block/*; do
+  [ -e "$d/device" ] && cat "$d/stat"
+done 2>/dev/null | awk '{ms += $10} END {if (NR) printf "disk_work %.0f\n", ms}'
 # The share of the last minute in which everything stood still, waiting for the disk or for memory.
 for r in io memory; do
   sed -n "s/^full avg10=[0-9.]* avg60=\([0-9.]*\).*/stall_$r \1/p" "/proc/pressure/$r" 2>/dev/null
@@ -181,6 +185,10 @@ def parse_probe(text: str | None) -> dict | None:
         pass
     try:
         out["moved"] = [int(x) for x in rows["net"][:2]]  # bytes in and out since it was started
+    except (KeyError, ValueError):
+        pass
+    try:
+        out["disk_work"] = int(rows["disk_work"][0])
     except (KeyError, ValueError):
         pass
     try:
