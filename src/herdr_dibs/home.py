@@ -743,8 +743,11 @@ class Connection:
                 for what in ("used", "prep", "at_work", "still"):  # what it did there says nothing about the next machine
                     job.pop(what, None)
                 job["deadline"] = max(job["deadline"], now + 2 * AGAIN_AFTER)
-                if all(tried.get(n, [0])[0] >= TRIES for n in candidates(job, settings, state["off"])):
-                    self.send(ev="full", text="none of the machines could be reached", code=EXIT_FULL)
+                # Only machines that take such a job: one that never does is never tried either.
+                if all(tried.get(n, [0])[0] >= TRIES for n in counts(job, settings, state["off"])):
+                    text = "its script could reach none of the machines. If other jobs do reach them, look for another fault that ends " \
+                           "with exit code 75, such as a folder beside the project that is missing"
+                    self.send(ev="full", text=text, code=EXIT_FULL)
                     leave(self.store, state, job, "no machine could be reached", now, EXIT_FULL)
                     return True
             elif op == "done":

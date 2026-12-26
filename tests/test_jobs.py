@@ -145,6 +145,11 @@ def test_an_unreachable_machine_is_replaced_by_another_unless_named(farm: Farm):
     assert farm.dibs("run", "--on", "small", "--", "sh", "-c", "exit 75").returncode == 75
 
 
+def test_a_machine_that_never_takes_the_job_is_not_waited_for(farm: Farm):
+    r = farm.dibs("run", "--kind", "build", "--", "sh", "-c", "exit 75")  # the small one never builds
+    assert r.returncode == 75 and "could reach none of the machines" in r.stderr and "a folder beside the project" in r.stderr
+
+
 def test_when_every_machine_is_unreachable_the_script_hears_75(farm: Farm):
     assert farm.dibs("run", "--", "sh", "-c", "exit 75").returncode == 75
 
