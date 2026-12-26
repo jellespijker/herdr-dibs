@@ -20,6 +20,7 @@ TRIES = 2  # how often a job tries a machine that its script cannot reach
 AGAIN_AFTER = float(os.environ.get("DIBS_AGAIN_AFTER", 45))  # seconds between those; tests shorten it
 ALIKE, ALIKE_LEAST = 20, 5  # new work is judged by so many other labels of its project and kind, and not by fewer
 NEW_COUNTS = 1.5  # times what those used
+LONE_PEAK = 2.0  # times the next highest: a single run this far above the others does not count
 CARD_COUNTS = 1.2  # times the most graphics memory seen: a look every half minute misses the very top
 STICKY_FOR = 60.0  # how long a build waits for the machine with its earlier build
 
@@ -82,9 +83,13 @@ def grows(job: dict, sizes: list[float], settings: Settings, measured: dict[str,
 
 
 def fills(job: dict, tops: list[float], settings: Settings, measured: dict[str, dict], off: list[str]) -> float:
-    """The graphics memory to count for a job by the most that its last runs took, or 0 when too little is known. As with
-    memory, only when some machine it may use has a card twice that large."""
-    seen = math.ceil(round(max(tops, default=0.0) * CARD_COUNTS * 10, 3)) / 10 if len(tops) >= KNOWN else 0.0
+    """The graphics memory to count for a job by the most that its last runs took, or 0 when too little is known. One peak
+    that stands alone is left out: it would hold up every job of that work, and the line behind them. As with memory, only
+    when some machine it may use has a card twice that large."""
+    if len(tops) < KNOWN:
+        return 0.0
+    most, second = sorted(tops)[:-3:-1]
+    seen = math.ceil(round((second if most > LONE_PEAK * second else most) * CARD_COUNTS * 10, 3)) / 10
     have = [((measured.get(n) or {}).get("card") or {}).get("total", 0.0) for n in candidates(job, settings, off)]
     return seen if max(have, default=0.0) >= 2 * seen else 0.0
 

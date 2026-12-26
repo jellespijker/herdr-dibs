@@ -320,6 +320,7 @@ def test_a_limit_around_dibs_is_named_and_does_not_end_a_job_in_line(farm: Farm)
     assert (r.returncode, r.stdout) == (76, "") and "nothing ran" in r.stderr  # it left the line by itself, just before
     assert "stands around" not in with_limit(farm, "20m", "--on", "big", "--", "true").stderr
 
+
 def test_the_time_limit_reaches_the_other_machine(farm: Farm):
     run = ("run", "--project", "game", "--on", "big", "--label", "far", "--", "sh", "-c")
     farm.dibs(*run, "true")
@@ -333,3 +334,19 @@ def test_past_runs_are_read_from_the_history_once(tmp_path: Path):
     store.remember(past | {"what": "killed", "code": 137, "secs": 900, "prep": 0})  # says nothing about the work
     state: dict = {}
     assert list(store.runs(state).values()) == [[["big", 400, 0]]] and "runs" in state
+
+
+def test_a_waiting_job_hears_what_its_work_takes_by_now(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    store = home.Store(tmp_path)
+    monkeypatch.setattr(store, "is_alive", lambda _: True)
+    settings = Settings({"machines": {"one": {"ssh": "x", "cores": 4}}})
+    past = {"at": time.time(), "project": "game", "kind": "browser", "label": "look", "machine": "one", "what": "ended", "code": 0}
+    for gb in (1.0, 1.1, 4.4, 1.0):
+        store.remember(past | {"secs": 100, "prep": 0, "used": {"vram": gb, "cores": 1, "mem": 1.0}})
+    job = {"id": "n", "project": "game", "kind": "browser", "base": "browser", "label": "look", "status": "waiting", "since": 0.0,
+           "fills": 5.4, "file": {}, "asked": {}, "on": [], "on_devices": [], "from": "x",
+           "session": "s", "deadline": time.time() + 900}  # fmt: skip
+    state = {"jobs": {"n": job}, "back": 0.0, "machines": {"one": {"card": {"busy": 0, "free": 15.0, "total": 15.0}, "at": 0.0}},
+             "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "seen": {"s": time.time()}}  # fmt: skip
+    home.give_turns(store, state, settings, time.time())
+    assert job["fills"] == 1.4

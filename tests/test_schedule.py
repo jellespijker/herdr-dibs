@@ -71,7 +71,9 @@ def test_the_graphics_memory_to_count_needs_three_runs_and_a_large_card():
     s, have = settings("[machines.one]\nssh = 'a'"), {"one": seen(card={"busy": 5, "free": 2, "total": 2.0})}
     assert fills(job("n"), [0.2, 0.5], s, have, []) == 0
     assert fills(job("n"), [0.2, 0.5, 0.3], s, have, []) == 0.6
-    assert fills(job("n"), [0.2, 1.5, 0.3], s, have, []) == 0  # else it might wait for ever
+    assert fills(job("n"), [0.2, 1.5, 1.4], s, have, []) == 0  # else it might wait for ever
+    assert fills(job("n"), [0.3, 0.9, 0.4, 0.3], s, have, []) == 0.5  # one peak stands alone
+    assert fills(job("n"), [0.3, 0.8, 0.8, 0.3], s, have, []) == 1.0  # and twice is no accident
     assert fills(job("n"), [0.2, 0.5, 0.3], s, {"one": seen(card=None)}, []) == 0
 
 def test_projects_take_turns_and_the_one_that_waited_longest_for_a_turn_is_first():

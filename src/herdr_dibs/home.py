@@ -357,6 +357,7 @@ def give_turns(store: Store, state: dict, settings: Settings, now: float) -> obj
     for job in present.values():
         if job["status"] == "waiting":  # the same work may have ended while this one stood in line
             job["uses"] = uses(job, store.busy(state))
+            job["fills"] = fills(job, store.tops(state).get(work(job), []), settings, state["machines"], state["off"])
     turn = schedule(settings, present, state["machines"], state["used"], state["sticky"], state["off"], now, store.times(state))
     for n, (job_id, machine, devices) in enumerate(turn.grants):
         job = state["jobs"][job_id]
