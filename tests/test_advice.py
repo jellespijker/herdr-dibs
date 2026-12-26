@@ -242,6 +242,7 @@ def test_a_time_limit_follows_what_the_work_took():
     assert room([("big", 400, 0), ("big", 300, 1)], "big") == (1600, 400)
     assert room([("big", 400, 0)], "small") == (3200, 800)  # never ran there, which may be slower
     assert room([("big", 400, 0), ("small", 700, 0)], "small") == (2800, 700)
+    assert room([("big", 1200, 0)], "small")[0] == 3600 and room([("big", 2500, 0)], "small")[0] == 5000  # long work varies less
 
 
 def test_work_that_was_cut_off_gets_more_time_but_not_for_ever():

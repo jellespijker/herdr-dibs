@@ -16,7 +16,7 @@ UNEVEN = 3.0  # the longest time over the shortest, of one label on one machine
 SHORT = 3.0  # seconds; such jobs measure the copying, not the machine
 ROOM = 4.0  # times the longest run: a full machine and a slower day fit in
 ELSEWHERE = 2.0  # how much slower a machine may be where the work never ran yet
-LEAST, MOST = 900.0, 3600.0  # seconds; a limit for work that takes a moment, and for work that never came to its end
+LEAST, MOST = 900.0, 3600.0  # seconds; above an hour a limit is never more than twice the longest run
 CUT_OFF = 124  # the exit code of `timeout`
 
 
@@ -41,10 +41,11 @@ def room(runs: list[tuple[str, float, int]], machine: str) -> tuple[float, float
     good = [(m, secs) for m, secs, code in runs if code != CUT_OFF]
     since = max((n for n, r in enumerate(runs) if r[2] != CUT_OFF), default=-1)
     cut = max((secs for _, secs, _ in runs[since + 1:]), default=0.0)
-    usual = max((s for _, s in good), default=0.0) * (1.0 if any(m == machine for m, _ in good) else ELSEWHERE)
+    longest = max((s for _, s in good), default=0.0)
+    usual = longest * (1.0 if any(m == machine for m, _ in good) else ELSEWHERE)
     if not usual:
         return (min(max(2 * cut, LEAST), MOST) if cut else 0.0), 0.0
-    enough = max(ROOM * usual, LEAST)
+    enough = min(max(ROOM * usual, LEAST), max(MOST, 2 * longest))
     return max(enough, min(2 * cut, 3 * enough, MOST)), usual
 
 
