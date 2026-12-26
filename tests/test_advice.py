@@ -6,13 +6,15 @@ import subprocess
 import time
 from pathlib import Path
 
-from conftest import Farm
+from conftest import DIBS, Farm
 from herdr_dibs import home
 from herdr_dibs.advice import advise, room, tip
 from herdr_dibs.client import cut_off
 from herdr_dibs.home import does_nothing, note_probe
 from herdr_dibs.remote import PROBE, parse_probe
 from herdr_dibs.settings import Settings
+
+THERE = " ".join(DIBS) + " there"  # no `dibs` needs to be installed where the tests run
 
 
 def row(label: str, machine: str, secs: float, kind: str = "node", **more: object) -> dict:
@@ -267,7 +269,7 @@ def test_a_job_hears_its_time_limit_and_what_a_cut_off_means(farm: Farm):
 def test_the_time_limit_reaches_the_other_machine(farm: Farm):
     run = ("run", "--project", "game", "--on", "big", "--label", "far", "--", "sh", "-c")
     farm.dibs(*run, "true")
-    assert "[900]" in farm.dibs(*run, "dibs there 'echo \"[$DIBS_LIMIT]\"'").stdout
+    assert "[900]" in farm.dibs(*run, f"{THERE} 'echo \"[$DIBS_LIMIT]\"'").stdout
 
 
 def test_past_runs_are_read_from_the_history_once(tmp_path: Path):

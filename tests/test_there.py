@@ -41,8 +41,8 @@ def wait_for(path: Path, seconds: float = 15) -> None:
 
 
 def readers(p: subprocess.Popen) -> list[int]:
-    """The connections of `dibs there`: below the job's script."""
-    tree = subprocess.run(["ps", "-eo", "pid=,ppid=,args="], capture_output=True, text=True).stdout.splitlines()
+    """The connections of `dibs there`: below the job's script. Without -ww some systems cut each line off at 80 characters."""
+    tree = subprocess.run(["ps", "-ww", "-eo", "pid=,ppid=,args="], capture_output=True, text=True).stdout.splitlines()
     rows = [(int(a), int(b), c) for a, b, c in (line.split(None, 2) for line in tree)]
     below, grew = {p.pid}, True
     while grew:
@@ -72,6 +72,7 @@ def test_it_goes_on_while_the_network_is_away(small: Farm):
     p = job(small, f"{THERE} '{script}'")
     wait_for(log)
     time.sleep(0.7)
+    assert readers(p)  # or nothing is cut, and the rest proves nothing
     cut(small, p)
     time.sleep(5)
     assert log.read_text().split() == [str(n) for n in range(1, 9)]  # it did not wait for us
