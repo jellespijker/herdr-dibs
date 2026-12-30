@@ -51,6 +51,7 @@ STILL_CORES = 0.01  # a job that uses less than this between two looks does noth
 STILL_AFTER = 600.0  # seconds without doing anything after which its agent hears of it
 EMPTY: dict = {"jobs": {}, "machines": {}, "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "waited": []}
 EMPTY |= {"seen": 0.0, "back": 0.0}  # the last look at the failures; the last return of forgotten jobs
+EMPTY |= {"ended": []}  # jobs ended while their connection was lost; their `dibs` hears it if it comes back
 
 
 class Store:
@@ -329,7 +330,8 @@ def reap(store: Store, state: dict, now: float) -> None:
     """Lets go of jobs whose connection is gone, and of holds whose time is over.
 
     Two things keep a place longer. While nobody at all reached the home, the network was away and that time does not count.
-    And a job that was seen at work on its machine goes on there without us (`dibs there`)."""
+    And a job that was seen at work on its machine goes on there without us (`dibs there`). Neither counts for a job that
+    somebody ended: nobody is there to pass that on, so it goes at once."""
     away = store.quiet_for(now)
     for job in state["jobs"].values():
         if away and "lost" in job:
@@ -340,10 +342,14 @@ def reap(store: Store, state: dict, now: float) -> None:
                 leave(store, state, job, "hold ended", now)
         elif store.is_alive(job["session"]):
             job.pop("lost", None)
+        elif job.get("end"):
+            state["ended"].append({"id": job["id"], "at": now})
+            leave(store, state, job, "killed", now, left=job["status"] == "running")
         elif min(now - job.setdefault("lost", now), now - job.get("at_work", 0)) >= GRACE:
             ran = job["status"] == "running"
             leave(store, state, job, "connection lost" if ran else "connection lost, never started", now, left=ran)
-    state["sweeps"] = [s for s in state["sweeps"] if now - s["at"] < 86400]
+    for key in ("sweeps", "ended"):
+        state[key] = [s for s in state[key] if now - s["at"] < 86400]
 
 
 def give_turns(store: Store, state: dict, settings: Settings, now: float) -> object:
@@ -581,6 +587,9 @@ class Connection:
         alive = self.store.take_alive(session)
         with self.store.open() as state:
             job = state["jobs"].get(message["id"])
+            if not job and any(e["id"] == message["id"] for e in state["ended"]):
+                self.send(ev="end")
+                return
             if job:
                 state["sweeps"] = [s for s in state["sweeps"] if s["id"] != job["id"]]
             elif not message.get("job"):  # an older client
@@ -773,7 +782,7 @@ def answer(store: Store, message: dict) -> dict:
     if op == "advice":
         return {"ev": "advice", **advise(store.history(message["days"]), message["days"])}
     with store.open() as state:
-        jobs = state["jobs"]
+        jobs, ended = state["jobs"], None
         if op == "finish":
             job = jobs.get(message["id"])
             if job:
@@ -802,7 +811,7 @@ def answer(store: Store, message: dict) -> dict:
             elif found[0]["status"] == "held":
                 leave(store, state, found[0], "released", now)
             else:
-                found[0]["end"] = True
+                found[0]["end"], ended = True, found[0]
         elif op == "seen":
             state["seen"] = now
         elif op != "status":
@@ -810,7 +819,10 @@ def answer(store: Store, message: dict) -> dict:
         turn = give_turns(store, state, settings, now)
         ask = due(state, [n for n in settings.machines if n not in state["off"]], now) if message.get("look") else []
         hosts = reachable(settings, state, ask, message.get("from", ""))
-        return {"ev": "status", **snapshot(state, settings, turn, now), "probe": hosts}
+        left = {}
+        if ended and ended["id"] not in jobs and ended["machine"] in settings.machines:  # nobody else ends its work there
+            left = {"id": ended["id"], "ssh": ssh_name(settings, state, ended["machine"], message.get("from", ""))}
+        return {"ev": "status", **snapshot(state, settings, turn, now), "probe": hosts, "left": left}
 
 
 def snapshot(state: dict, settings: Settings, turn: object, now: float) -> dict:

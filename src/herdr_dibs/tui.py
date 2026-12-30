@@ -255,7 +255,7 @@ def run() -> int:
 
     def ask(**message: object) -> str:
         try:
-            client.ask(**message)
+            client.end(message["id"]) if message["op"] == "end" else client.ask(**message)
             return ""
         except (client.NoHome, DibsError) as err:
             return str(err)

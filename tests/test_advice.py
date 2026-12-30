@@ -347,7 +347,7 @@ def test_a_waiting_job_hears_what_its_work_takes_by_now(tmp_path: Path, monkeypa
            "fills": 5.4, "file": {}, "asked": {}, "on": [], "on_devices": [], "from": "x",
            "session": "s", "deadline": time.time() + 900}  # fmt: skip
     state = {"jobs": {"n": job}, "back": 0.0, "machines": {"one": {"card": {"busy": 0, "free": 15.0, "total": 15.0}, "at": 0.0}},
-             "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "seen": {"s": time.time()}}  # fmt: skip
+             "used": {}, "sticky": {}, "off": [], "events": [], "sweeps": [], "ended": [], "seen": {"s": time.time()}}  # fmt: skip
     home.give_turns(store, state, settings, time.time())
     assert job["fills"] == 1.4
 

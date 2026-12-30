@@ -324,3 +324,56 @@ def test_a_job_outlives_a_moment_in_which_this_computer_can_start_nothing(farm: 
     assert "left 0 0" in p.stderr  # it did meet all of that
     assert "without a place" not in p.stderr
     assert all(m["up"] for m in farm.status()["machines"] if m["name"] == "small")  # nor was the other machine blamed
+
+
+def vanish(farm: Farm, p: subprocess.Popen, job: str) -> None:
+    """`dibs` and its guard are gone at once, as when their computer restarts."""
+    guard = subprocess.run(["pgrep", "-f", f"dibs-guard .*{job}"], capture_output=True, text=True).stdout.split()
+    for target in [*map(int, guard), p.pid]:
+        os.kill(target, signal.SIGKILL)
+
+
+def test_ending_a_job_whose_computer_is_gone_frees_its_place_and_ends_its_work_at_once(farm: Farm):
+    pid = farm.tmp / "pid"
+    p = farm.start("run", "--on", "small", "--", "sh", "-c", f"setsid sleep 60 & echo $! > {pid}; wait")
+    left = pid_in(pid)
+    job = farm.status()["running"][0]["id"]
+    vanish(farm, p, job)
+    farm.until(lambda s: s["running"] and s["running"][0]["lost"])
+    assert alive(left)
+    assert farm.dibs("end", job).returncode == 0
+    state = farm.status()
+    assert state["running"] == [] and state["failures"][0]["what"] == "killed"
+    assert gone(left, 3)  # without a next job on that machine
+
+
+def test_ending_a_lost_job_on_a_machine_that_is_away_leaves_its_work_to_the_next_job(farm: Farm):
+    pid = farm.tmp / "pid"
+    p = farm.start("run", "--on", "small", "--", "sh", "-c", f"setsid sleep 60 & echo $! > {pid}; wait")
+    left = pid_in(pid)
+    job = farm.status()["running"][0]["id"]
+    vanish(farm, p, job)
+    farm.until(lambda s: s["running"] and s["running"][0]["lost"])
+    (farm.tmp / "down-me@small").touch()
+    r = farm.dibs("end", job)
+    assert r.returncode == 0 and "could not be reached" in r.stderr and farm.status()["running"] == []
+    (farm.tmp / "down-me@small").unlink()
+    assert alive(left)
+    assert farm.dibs("run", "--on", "small", "--", "true").returncode == 0 and gone(left, 3)
+
+
+def test_a_job_that_was_ended_during_an_outage_stops_when_the_network_is_back(farm: Farm):
+    long = fill(farm)
+    waits = farm.start("run", "--on", "small", "--label", "next", "--", "echo", "never", env=AWAY)
+    farm.until(lambda s: names(s, "waiting") == ["next"])
+    cut(farm, long, waits)
+    state = farm.until(lambda s: all(j["lost"] for j in s["running"] + s["waiting"]))
+    for job in state["waiting"] + state["running"]:
+        assert farm.dibs("end", job["id"]).returncode == 0
+    state = farm.status()
+    assert state["running"] == state["waiting"] == []
+    mend(farm)
+    assert long.wait(30) == 143
+    assert waits.communicate(timeout=30)[0] == "" and waits.returncode == 143
+    state = farm.status()
+    assert state["running"] == state["waiting"] == []

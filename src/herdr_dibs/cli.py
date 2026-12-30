@@ -306,6 +306,9 @@ def committed_names(top: Path, names: set[str]) -> list[tuple[str, str]]:
 
 
 def simple(args: argparse.Namespace) -> int:
+    if args.op == "end":
+        client.end(args.id)
+        return 0
     message = {"op": args.op}
     if args.op in ("on", "off"):
         message["names"] = args.names

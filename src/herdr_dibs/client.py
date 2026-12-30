@@ -225,6 +225,13 @@ def ask(**message: object) -> dict:
         home.close()
 
 
+def end(job: str) -> None:
+    """Ends a job. Mostly its own `dibs` does the work; when that is gone, what still runs on the machine is ended from here."""
+    left = ask(op="end", id=job).get("left")
+    if left and not sweep(left["ssh"], left["id"]):
+        say("its place is free, but its machine could not be reached; the next job there ends what is left of it")
+
+
 def status(look: bool) -> dict:
     """What runs and waits. `look` also measures machines whose figures are old."""
     state = ask(op="status", look=look)
