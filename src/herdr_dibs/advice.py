@@ -18,6 +18,7 @@ ROOM = 4.0  # times the longest run: a full machine and a slower day fit in
 ELSEWHERE = 2.0  # how much slower a machine may be where the work never ran yet
 LEAST, MOST = 900.0, 3600.0  # seconds; above an hour a limit is never more than twice the longest run
 CUT_OFF = 124  # the exit code of `timeout`
+AGAIN = 3  # the same work failed this often in a row: then trying once more is probably not the way
 
 
 def tip(told: float, same: list[float], alike: list[float], waits: bool = False) -> str:
@@ -32,6 +33,20 @@ def tip(told: float, same: list[float], alike: list[float], waits: bool = False)
         text = f"asks for {told:g} core{'s' * (told != 1)}, but it used {median(same):.1f} lately and slows others"
         return f"{text}: ask for --cores {math.ceil(median(same))}"
     return ""
+
+
+def in_a_row(runs: list[tuple[str, float, int]]) -> int:
+    """How often the same work failed since it last went well. A run that a time limit cut off says nothing about it, either way."""
+    codes = [code for _, _, code in runs if code != CUT_OFF]
+    return next((n for n, code in enumerate(reversed(codes)) if code == 0), len(codes))
+
+
+def failed_again(times: int, most: int) -> str:
+    """For the agent that is about to try once more; "" while the work failed only now and then. `most`: as many runs as are kept."""
+    if times < AGAIN:
+        return ""
+    often = f"{'at least ' * (times >= most)}{times} times in a row"
+    return f"this work has failed {often}: first find the cause in its output, and try a repair on one small run before you start more"
 
 
 def room(runs: list[tuple[str, float, int]], machine: str) -> tuple[float, float]:

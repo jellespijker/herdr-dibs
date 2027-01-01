@@ -115,6 +115,18 @@ what changed since the last time. The job holds its place while it copies, so us
 - Do not take `node_modules` or `.venv` along: install there from the lock file (`npm ci --prefer-offline`).
 - `--exclude design` leaves out large folders that the test does not read.
 
+## A job that fails
+
+- **Read its output and find the cause before you start it again.** After three failures in a row of the same work `dibs` says so. It stops
+  nothing, but a fourth try without a repair is nearly always lost.
+- **Several jobs of the same work** (sizes, languages, seeds): start one first, and the others when it has gone well. Otherwise one
+  mistake fails in all of them, and each held a place.
+- Mistakes in the script itself (a comma, a name that does not exist) show on this computer in a second: `node --check FILE`, or the
+  check that the project has. Do that before you ask for a place.
+- **A helper does not wait for a long job.** After more than about 5 minutes of waiting a helper often pays for its whole context once
+  more. It starts the job in the background, reports what runs and how to read the result, and ends its turn; whoever started it
+  waits, and wakes it only when there is something to repair.
+
 ## Leave nothing behind
 
 A test copy that stays on a machine fills its disk. Put it in `$DIBS_DIR`: `dibs` removes that folder when the job ends, also

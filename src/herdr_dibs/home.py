@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from . import PROTOCOL, TROUBLE, __version__
-from .advice import advise, room, tip
+from .advice import advise, failed_again, in_a_row, room, tip
 from .model import EXIT_FULL, EXIT_USAGE, GRACE, KINDS, NO_NAMES, DibsError, clock
 from .schedule import (
     AGAIN_AFTER,
@@ -36,6 +36,7 @@ from .schedule import (
 from .settings import Settings, config_dir, state_dir
 
 KEEP_TIMES = 500  # kinds of work whose duration is remembered
+KEEP_RUNS = 8  # of each
 PROBE_EVERY = 30.0
 SILENT = 60.0  # a client that says nothing this long is gone
 KEEP_EVENTS = 200
@@ -239,7 +240,7 @@ def add_busy(busy: dict[str, list[float]], job: dict, cores: float) -> None:
 
 
 def add_run(runs: dict[str, list[list]], job: dict, secs: float, code: int) -> None:
-    runs[work(job)] = [*runs.pop(work(job), []), [job["machine"], max(round(secs, 1), 0.1), code]][-8:]
+    runs[work(job)] = [*runs.pop(work(job), []), [job["machine"], max(round(secs, 1), 0.1), code]][-KEEP_RUNS:]
 
 
 def event(state: dict, job: dict, what: str, now: float, code: int | None = None) -> None:
@@ -703,10 +704,12 @@ class Connection:
         sweeps = [s["id"] for s in state["sweeps"] if s["machine"] == name]
         state["sweeps"] = [s for s in state["sweeps"] if s["machine"] != name]
         told = job.get("told", job["cores"])
+        runs = self.store.runs(state).get(work(job), []) if name and work(job) else []
+        cores = self.tip(state, job, told) if name and not job["alone"] else ""
         self.send(
-            tip=self.tip(state, job, told) if name and not job["alone"] else "",
+            tip="; ".join(t for t in (failed_again(in_a_row(runs), KEEP_RUNS), cores) if t), failed=in_a_row(runs),
             ev="place", machine=name, ssh=ssh_name(settings, state, name, job["from"]) if name else "",
-            limit=room(self.store.runs(state).get(work(job), []), name) if name and work(job) else (0, 0),
+            limit=room(runs, name) if runs else (0, 0),
             cores=told, sweeps=sweeps, devices=job["devices"], until=job.get("until"),
             gently=bool(name and settings.machines[name]["by_request"]), mem=job.get("mem", 0),
             share=[settings.machines[name][k] for k in ("cores", "keep")] if name else None,

@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from . import PROTOCOL, TROUBLE
-from .advice import CUT_OFF, ROOM
+from .advice import AGAIN, CUT_OFF, ROOM
 from .model import EXIT_FULL, EXIT_NO_HOME, EXIT_UNREACHABLE, GRACE, DibsError, clock
 from .remote import JOB_DIR, aside, clean_env, measure, patiently, probe, ssh_command, sweep, tidy
 from .settings import home_name, remember_devices, state_dir
@@ -512,6 +512,8 @@ class Run:
                     say(f"the job was killed. If nobody did that, it went over {self.most:.1f} GB of memory, the most for one job here")
                 if value == CUT_OFF:
                     say(cut_off(time.time() - self.began, (self.place.get("limit") or [0, 0])[1]))
+                elif value and value < 128 and self.place.get("failed", 0) + 1 == AGAIN:  # after that the tip at the start says it
+                    say(f"this work has now failed {AGAIN} times in a row: find the cause in its output before you start it again")
                 return self.done(value, "")
             elif kind == "home":
                 code = self.heed(value)

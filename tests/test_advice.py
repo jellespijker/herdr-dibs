@@ -10,7 +10,7 @@ import pytest
 
 from conftest import DIBS, Farm
 from herdr_dibs import home
-from herdr_dibs.advice import advise, room, tip
+from herdr_dibs.advice import advise, failed_again, in_a_row, room, tip
 from herdr_dibs.client import INSIDE, cut_off, limit_of, too_tight
 from herdr_dibs.home import does_nothing, note_probe
 from herdr_dibs.remote import PROBE, parse_probe
@@ -294,6 +294,20 @@ def test_a_job_hears_its_time_limit_and_what_a_cut_off_means(farm: Farm):
     assert r.returncode == 124 and "DIBS_LIMIT" in r.stderr and "hung" not in r.stderr
     assert "takes 1:40 at most, so it probably hung" in cut_off(1500, 100) and "hung" not in cut_off(1500, 700)
 
+
+
+def test_work_that_keeps_failing_is_counted_until_it_goes_well():
+    runs = lambda *codes: [("big", 10, code) for code in codes]  # noqa: E731
+    assert [in_a_row(runs(*c)) for c in ((), (0,), (1, 0), (1, 1, 1), (1, 0, 1, 2), (1, 124, 1, 124))] == [0, 0, 0, 3, 2, 2]
+    assert not failed_again(2, 8) and "failed 3 times in a row" in failed_again(3, 8) and "at least 8 times" in failed_again(8, 8)
+
+
+def test_an_agent_hears_that_the_same_work_keeps_failing(farm: Farm):
+    run = ("run", "--project", "game", "--kind", "node", "--on", "big", "--label", "otter", "--", "sh", "-c")
+    said = [farm.dibs(*run, "exit 1") for _ in range(4)]
+    assert [r.returncode for r in said] == [1] * 4 and not any("in a row" in r.stderr for r in said[:2])
+    assert "now failed 3 times in a row" in said[2].stderr and "has failed 3 times in a row" in said[3].stderr
+    assert "in a row" in farm.dibs(*run, "true").stderr and "in a row" not in farm.dibs(*run, "exit 1").stderr
 
 
 def test_a_limit_is_read_from_the_command():
